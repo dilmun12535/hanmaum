@@ -196,7 +196,7 @@ function nightAddition(unit,start,end,provided){
  const a=mins(start),b=mins(end);
  if(b<a)return 0; // 자정 경과는 별도 확인 대상
  const late=Math.min(provided,Math.max(0,b-Math.max(a,1080)));
- return Math.round(unit*0.2*late/provided);
+ return Math.round(unit*0.2*late/provided/10)*10;
 }
 function buildBillingPlan(rows){
  const grade=normalizeGrade(rows.find(r=>r.grade)?.grade||"");
@@ -265,7 +265,7 @@ function buildBillingPlan(rows){
    p.unitPrice=p.type==="미이용" ? Math.round(p.fullUnitPrice/2) : p.fullUnitPrice;
    p.referenceSubtotal=p.unitPrice*p.dates.size;
    p.secondFileSubtotal=[...p.dates].reduce((sum,date)=>sum+(rowByDate.get(date)?.totalAmount||0),0);
-   // 실제 기록의 가산과 요약시간의 가산은 별도 계산. 절사 기준 미확인으로 원 단위 반올림 추정.
+   // 실제 기록의 가산과 요약시간의 가산은 별도 계산. 절사 기준 미확인으로 건별 10원 단위 반올림 추정.
    p.actualEstimatedAddition=p.type==="미이용"?0:[...p.dates].reduce((sum,date)=>{const r=rowByDate.get(date);return sum+nightAddition(p.fullUnitPrice,r?.secondStart,r?.secondEnd,r?.actualDuration);},0);
    p.estimatedAddition=p.type==="미이용"?0:nightAddition(p.fullUnitPrice,p.start,p.end,p.duration)*p.dates.size;
    p.calculatedSubtotal=p.referenceSubtotal+p.estimatedAddition;
@@ -345,7 +345,7 @@ function renderDetail(){
  E.amountStatus.textContent=Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 확인 필요":"500원 미만 · 예상 허용 범위";
  E.amountStatus.className=billing.amountOk?"amount-ok":"amount-error";
  E.amountDiff.className=Math.abs(billing.monthlyAmountDiff)>=500?"amount-error":"";
- E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 예상금액은 기본수가와 18시 이후 20% 시간비례 가산(원 단위 반올림 추정)의 합계이며 공단 확정 차액이 아닙니다. 참고 차액 기준은 500원 미만입니다.`;
+ E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 예상금액은 기본수가와 18시 이후 20% 시간비례 가산(건별 10원 단위 반올림 추정)의 합계이며 공단 확정 차액이 아닙니다. 참고 차액 기준은 500원 미만입니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
