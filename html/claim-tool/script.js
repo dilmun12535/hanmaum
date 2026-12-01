@@ -331,10 +331,10 @@ function renderDetail(){
  E.monthlyAmount.textContent=formatWon(billing.monthlyAmount);
  E.secondFileAmount.textContent=formatWon(billing.secondFileMonthlyAmount);
  E.amountDiff.textContent=`${billing.monthlyAmountDiff>=0?"+":""}${billing.monthlyAmountDiff.toLocaleString("ko-KR")}원`;
- E.amountStatus.textContent="가산 검증 필요";
+ E.amountStatus.textContent=Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 가산 검증 필요":"500원 미만 · 가산 검증 필요";
  E.amountStatus.className="amount-error";
- E.amountDiff.className="amount-error";
- E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 기본수가 참고액과 원본 금액의 차이는 가산 등을 포함할 수 있으며 공단 확정 차액이 아닙니다.`;
+ E.amountDiff.className=Math.abs(billing.monthlyAmountDiff)>=500?"amount-error":"";
+ E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 기본수가 참고액과 원본 금액의 차이는 가산 등을 포함할 수 있으며 공단 확정 차액이 아닙니다. 참고 차액 기준은 500원 미만입니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
@@ -370,7 +370,7 @@ function renderDetail(){
    s+=`<td class="fixed-col col-amount"><b>${formatWon(p.calculatedSubtotal)}</b>${p.adjustment?`<span class="day-note change">자동보정 ${p.adjustment>0?"+":""}${p.adjustment.toLocaleString("ko-KR")}원</span>`:""}</td>`;
    s+=`<td class="fixed-col col-secondamt"><b>${formatWon(p.secondFileSubtotal)}</b></td>`;
    const rowDiff=p.secondFileSubtotal-p.calculatedSubtotal;
-   s+=`<td class="fixed-col col-diffamt ${Math.abs(rowDiff)>=1000?"amount-error":"amount-ok"}"><b>${((rowDiff>=0?"+":"")+rowDiff.toLocaleString("ko-KR")+"원")}</b></td>`;
+   s+=`<td class="fixed-col col-diffamt ${Math.abs(rowDiff)>=500?"amount-error":"amount-ok"}"><b>${((rowDiff>=0?"+":"")+rowDiff.toLocaleString("ko-KR")+"원")}</b></td>`;
 
    for(let d=1;d<=days;d++){
      const dt=`${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
@@ -491,7 +491,7 @@ function download(){
    기본수가참고액:billing.monthlyAmount,
    두번째파일급여총액:billing.secondFileMonthlyAmount,
    기본수가와원본차이:billing.monthlyAmountDiff,
-   금액검증상태:"가산 검증 필요"
+   금액검증상태:Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 가산 검증 필요":"500원 미만 · 가산 검증 필요"
  }];
  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(summaryRows),"청구요약");
  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(planRows),"청구권장일정");
