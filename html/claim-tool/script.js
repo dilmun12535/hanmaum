@@ -208,48 +208,31 @@ function buildBillingPlan(rows){
  const baseDuration=baseStart&&baseEnd?duration(baseStart,baseEnd):null;
  const baseRate=rate(baseDuration);
 
- // 실제 출석 날짜를 수가별로 묶음. 날짜 추가는 수가별 한 행만.
+ // 평일과 주말은 같은 수가라도 별도 청구 행으로 구성한다.
  const attendRows=rows.filter(r=>r.status==="출석"&&r.secondStart&&r.secondEnd);
  const byRate=new Map();
  attendRows.forEach(r=>{
    const actualRate=r.actualRate||rate(r.actualDuration);
    if(!actualRate)return;
-   if(!byRate.has(actualRate))byRate.set(actualRate,[]);
-   byRate.get(actualRate).push(r);
+   const dayGroup=isAverageWeekday(r.date)?"평일":weekday(r.date)==="토"?"토요일":"일요일";
+   const key=dayGroup+"|"+actualRate;
+   if(!byRate.has(key))byRate.set(key,[]);
+   byRate.get(key).push(r);
  });
-
  const planRows=[];
-
- // 기본 수가 행
- if(baseRate){
-   const dates=(byRate.get(baseRate)||[]).map(r=>r.date);
-   planRows.push({
-     type:"기본",
-     start:baseStart,
-     end:baseEnd,
-     duration:baseDuration,
-     rate:baseRate,
-     dates:new Set(dates),
-     note:lateExtraTotal>0?"18시 이후 평균 반영":"적기통보 유지"
-   });
+ const baseKey="평일|"+baseRate;
+ if(baseRate&&byRate.has(baseKey)){
+   planRows.push({type:"기본",start:baseStart,end:baseEnd,duration:baseDuration,rate:baseRate,
+     dates:new Set(byRate.get(baseKey).map(r=>r.date)),note:lateExtraTotal>0?"18시 이후 평균 반영":"적기통보 유지"});
  }
-
- // 기본 수가와 다른 수가별로 딱 1행씩 추가
- [...byRate.entries()].forEach(([rateName,list])=>{
-   if(rateName===baseRate)return;
+ [...byRate.entries()].sort((a,b)=>Number(!a[0].startsWith("토요일|"))-Number(!b[0].startsWith("토요일|"))).forEach(([key,list])=>{
+   if(key===baseKey)return;
+   const [dayGroup,rateName]=key.split("|");
    const sorted=[...list].sort((a,b)=>a.date.localeCompare(b.date));
    const sample=sorted[0];
-   planRows.push({
-     type:"추가",
-     start:sample.secondStart||"",
-     // 표시 종료시간도 수가 판정에 사용한 최종 제공시간에 맞춘다.
-     // 예: 07:32 시작 + 제공시간 6시간 = 13:32
-     end:sample.billingEnd||sample.secondEnd||"",
-     duration:sample.actualDuration,
-     rate:rateName,
-     dates:new Set(sorted.map(r=>r.date)),
-     note:`${rateName} 날짜 묶음`
-   });
+   planRows.push({type:dayGroup==="평일"?"추가":dayGroup,start:sample.secondStart,
+     end:sample.billingEnd||sample.secondEnd,duration:sample.actualDuration,rate:rateName,
+     dates:new Set(sorted.map(r=>r.date)),note:`${dayGroup} ${rateName} 날짜 묶음`});
  });
 
  // 미이용 적기통보 유효성
@@ -401,7 +384,7 @@ function renderDetail(){
    E.billingGuide.innerHTML=
      `<b>청구 권장:</b> 기존 평일 적기통보 <strong>${notifyText}</strong> 대신 `+
      `<strong class="change">${baseText}</strong> 행을 추가하고, `+
-     `기본 수가(${billing.baseRate}) 날짜를 이 행으로 체크하세요. `+
+     `평일 기본 수가(${billing.baseRate}) 날짜만 이 행으로 체크하세요. 토요일은 별도 행입니다. `+
      `18시 초과분 ${billing.lateExtraTotal}분 ÷ 평일 동일 수가 18시 이후 하원 ${billing.attendanceCount}일 (토·일 제외) = `+
      `${billing.avgExtra}분(반올림). `+
      `맞춤 청구금액 <strong>${formatWon(billing.monthlyAmount)}</strong> / 두 번째 파일 급여총액 <strong>${formatWon(billing.secondFileMonthlyAmount)}</strong>. `+
@@ -437,7 +420,7 @@ function renderDetail(){
 
  E.tbody.innerHTML=billing.planRows.map((p,idx)=>{
    let s='<tr>';
-   const typeLabel=p.type==="기본"?"기본청구":p.type==="미이용"?"미이용":"추가수가";
+   const typeLabel=p.type==="기본"?"평일 기본":p.type==="미이용"?"미이용":p.type==="추가"?"평일 추가":p.type;
    s+=`<td class="fixed-col col-type ${p.type==="미이용"?"unused-row-label":""}">${typeLabel}</td>`;
    s+=`<td class="fixed-col col-start"><b>${p.start||"-"}</b></td>`;
    s+=`<td class="fixed-col col-end"><b>${p.end||"-"}</b></td>`;
@@ -513,13 +496,13 @@ function move(x){const i=S.months.indexOf(E.month.value),n=i+x;if(n>=0&&n<S.mont
 
 function download(){
  const month=E.month.value,person=S.selectedPerson;
- const rows=S.rows.filter(r=>r.name===person&&r.date.startsWith(month));
+ const rows=S.rows.filter(r=>r.key===person&&r.date.startsWith(month));
  const billing=buildBillingPlan(rows);
 
  const planRows=[];
  billing.planRows.forEach((p,idx)=>{
    planRows.push({
-     구분:p.type==="기본"?"기본청구":p.type==="미이용"?"미이용":"추가수가",
+     구분:p.type==="기본"?"평일 기본":p.type==="미이용"?"미이용":p.type==="추가"?"평일 추가":p.type,
      시작시간:p.start,
      종료시간:p.end,
      제공시간:p.duration==null?"":fmtDur(p.duration),
@@ -554,7 +537,7 @@ function download(){
 
  const wb=XLSX.utils.book_new();
  const summaryRows=[{
-   수급자명:person,
+   수급자명:rows[0]?.name||person,
    인정번호:rows[0]?.cert||"",
    등급:billing.grade,
    본인부담률:rows.find(r=>r.copayRate)?.copayRate||"",
