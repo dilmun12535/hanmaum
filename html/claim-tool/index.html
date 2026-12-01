@@ -7,7 +7,7 @@
   <title>이동서비스 수가·일정 비교</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script defer src="./script.js?v=20261201satrows4"></script>
+  <script defer src="./script.js?v=actual-record-20261201"></script>
 </head>
 <body>
 <main class="wrap">
@@ -100,12 +100,12 @@
         <div><span>적기통보 기준시간</span><strong id="notifyBase">-</strong></div>
         <div><span>평균 계산 대상일</span><strong id="attendCount">0일</strong></div>
         <div><span>18시 초과분 합계</span><strong id="lateExtraTotal">0분</strong></div>
-        <div><span>청구 기본시간</span><strong id="billingBase">-</strong></div>
+        <div><span>평일 적기통보 시간</span><strong id="billingBase">-</strong></div>
 
-        <div><span>맞춤 청구금액</span><strong id="monthlyAmount">0원</strong></div>
+        <div><span>기본수가 참고액</span><strong id="monthlyAmount">0원</strong></div>
         <div><span>두 번째 파일 급여총액</span><strong id="secondFileAmount">0원</strong></div>
-        <div><span>금액 차이</span><strong id="amountDiff">0원</strong></div>
-        <div><span>금액 맞춤상태</span><strong id="amountStatus">-</strong></div>
+        <div><span>원본과 기본수가 차이</span><strong id="amountDiff">0원</strong></div>
+        <div><span>가산 검증 상태</span><strong id="amountStatus">-</strong></div>
       </section>
 
       <div class="billing-guide" id="billingGuide">대상자를 선택하면 청구 권장안을 계산합니다.</div>
@@ -113,7 +113,7 @@
       <div class="section-title">
         <div>
           <h3>청구 권장 일정</h3>
-          <p>평일·토요일·일요일을 분리하고 각 요일 구분 내에서 수가별로 한 행을 생성하고, 해당 날짜에 체크합니다. 체크표는 가로 스크롤 없이 한 화면에 맞춰 표시합니다. 두 번째 파일의 일자별 급여총액을 청구 일정의 체크 날짜에 그대로 배분하여 월 급여총액에 맞춥니다. 18시 이후 하원이 없는 달은 두 번째 파일 급여총액과 정확히 같게 만들고, 18시 이후 하원이 있는 달도 1,000원 이상 차이가 나지 않도록 맞춥니다.</p>
+          <p>실제 시작·종료시간 및 제공분수를 유지합니다. 평일·토요일·일요일 및 18시 이후를 분리하며 동일 기록만 묶습니다. 가산 산식 미확인으로 기본수가 참고액만 비교합니다.</p>
         </div>
       </div>
 

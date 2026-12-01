@@ -176,7 +176,7 @@ const RATE_TABLE_2026 = {
 function normalizeGrade(grade){
   const g=txt(grade).replace(/\s+/g,"");
   if(/^[1-5]등급$/.test(g)) return g;
-  if(g==="인지지원"||g==="인지지원등급") return "인지지원등급";
+  if(["6","6등급","인지지원","인지지원등급"].includes(g)) return "인지지원등급";
   return "";
 }
 
@@ -199,42 +199,21 @@ function buildBillingPlan(rows){
  const attendanceCount=average.count;
  const avgExtra=average.avg;
 
- let baseStart=notify?.start||"";
- let baseEnd=notify?.end||"";
- if(lateExtraTotal>0&&baseStart){
-   baseEnd=clock(1080+avgExtra);
- }
-
+ const baseStart=notify?.start||"", baseEnd=notify?.end||"";
  const baseDuration=baseStart&&baseEnd?duration(baseStart,baseEnd):null;
  const baseRate=rate(baseDuration);
-
- // 평일과 주말은 같은 수가라도 별도 청구 행으로 구성한다.
- const attendRows=rows.filter(r=>r.status==="출석"&&r.secondStart&&r.secondEnd);
- const byRate=new Map();
- attendRows.forEach(r=>{
-   const actualRate=r.actualRate||rate(r.actualDuration);
-   if(!actualRate)return;
-   const dayGroup=isAverageWeekday(r.date)?"평일":weekday(r.date)==="토"?"토요일":"일요일";
-   const key=dayGroup+"|"+actualRate;
-   if(!byRate.has(key))byRate.set(key,[]);
-   byRate.get(key).push(r);
+ // 실제 제공기록을 보존: 동일 시간, 제공분수, 등급, 요일 유형만 통합.
+ const groups=new Map(), planRows=[];
+ rows.filter(r=>r.status==="출석"&&r.secondStart&&r.secondEnd).forEach(r=>{
+   const day=isAverageWeekday(r.date)?"평일":weekday(r.date)==="토"?"토요일":"일요일";
+   const late=mins(r.secondEnd)>1080;
+   const type=day+(late?" 18시 이후":day==="평일"?(r.actualRate===baseRate?" 일반":" 추가"):"");
+   const key=JSON.stringify([type,r.secondStart,r.secondEnd,r.actualDuration,r.actualRate,r.grade]);
+   if(!groups.has(key))groups.set(key,{type,start:r.secondStart,end:r.secondEnd,duration:r.actualDuration,rate:r.actualRate,grade:r.grade,dates:new Set(),lateMinutes:0});
+   const p=groups.get(key);p.dates.add(r.date);p.lateMinutes+=Math.max(0,mins(r.secondEnd)-1080);
  });
- const planRows=[];
- const baseKey="평일|"+baseRate;
- if(baseRate&&byRate.has(baseKey)){
-   planRows.push({type:"기본",start:baseStart,end:baseEnd,duration:baseDuration,rate:baseRate,
-     dates:new Set(byRate.get(baseKey).map(r=>r.date)),note:lateExtraTotal>0?"18시 이후 평균 반영":"적기통보 유지"});
- }
- [...byRate.entries()].sort((a,b)=>Number(!a[0].startsWith("토요일|"))-Number(!b[0].startsWith("토요일|"))).forEach(([key,list])=>{
-   if(key===baseKey)return;
-   const [dayGroup,rateName]=key.split("|");
-   const sorted=[...list].sort((a,b)=>a.date.localeCompare(b.date));
-   const sample=sorted[0];
-   planRows.push({type:dayGroup==="평일"?"추가":dayGroup,start:sample.secondStart,
-     end:sample.billingEnd||sample.secondEnd,duration:sample.actualDuration,rate:rateName,
-     dates:new Set(sorted.map(r=>r.date)),note:`${dayGroup} ${rateName} 날짜 묶음`});
- });
-
+ planRows.push(...groups.values());
+ planRows.sort((a,b)=>a.type.localeCompare(b.type,"ko")||a.end.localeCompare(b.end));
  // 미이용 적기통보 유효성
  const unused=rows.filter(r=>r.status==="미이용");
  const validUnused=unused.filter(r=>{
@@ -269,47 +248,19 @@ function buildBillingPlan(rows){
  const rowByDate=new Map(rows.map(r=>[r.date,r]));
 
  planRows.forEach(p=>{
-   p.fullUnitPrice=getUnitPrice(p.rate,grade);
+   p.fullUnitPrice=getUnitPrice(p.rate,p.grade||grade);
    p.unitPrice=p.type==="미이용" ? Math.round(p.fullUnitPrice/2) : p.fullUnitPrice;
    p.referenceSubtotal=p.unitPrice*p.dates.size;
-
-   // 실제 청구 맞춤금액:
-   // 체크된 날짜들의 두 번째 파일 급여총액을 그대로 합산
-   // 토요일/공휴일 가산 등이 포함된 실제 급여총액이므로 월합계와 정확히 연결됨
-   p.secondFileSubtotal=[...p.dates].reduce((sum,date)=>{
-     return sum+(rowByDate.get(date)?.totalAmount||0);
-   },0);
-
-   // 두 번째 파일에 급여총액이 존재하면 그 금액을 우선 사용.
-   // 급여총액이 전혀 없는 경우에만 2026 기본 수가표 계산값을 예비값으로 사용.
-   p.calculatedSubtotal=(p.secondFileSubtotal>0 ? p.secondFileSubtotal : p.referenceSubtotal);
-
+   p.secondFileSubtotal=[...p.dates].reduce((sum,date)=>sum+(rowByDate.get(date)?.totalAmount||0),0);
+   // 가산 산식 미확인: 기본수가 참고액만 계산하고 확정금액으로 표시하지 않는다.
+   p.calculatedSubtotal=p.referenceSubtotal;
    p.amountDiff=p.secondFileSubtotal-p.calculatedSubtotal;
  });
-
- const secondFileMonthlyAmount=rows.reduce((sum,r)=>{
-   return (r.status==="출석"||r.status==="미이용") ? sum+(r.totalAmount||0) : sum;
- },0);
-
- let monthlyAmount=planRows.reduce((sum,p)=>sum+(p.calculatedSubtotal||0),0);
- let monthlyAmountDiff=secondFileMonthlyAmount-monthlyAmount;
+ const secondFileMonthlyAmount=rows.reduce((sum,r)=>sum+((r.status==="출석"||r.status==="미이용")?(r.totalAmount||0):0),0);
+ const monthlyAmount=planRows.reduce((sum,p)=>sum+p.calculatedSubtotal,0);
+ const monthlyAmountDiff=secondFileMonthlyAmount-monthlyAmount;
  const hasLate=rows.some(r=>r.late);
-
- // 행 그룹화 과정에서 누락된 실제 급여총액이 있으면 기본청구 행에 자동 보정하여
- // 두 번째 파일 급여총액과 맞춘다.
- if(monthlyAmountDiff!==0 && planRows.length){
-   const targetRow=planRows.find(p=>p.type==="기본") || planRows[0];
-   if(targetRow){
-     targetRow.adjustment=(targetRow.adjustment||0)+monthlyAmountDiff;
-     targetRow.calculatedSubtotal+=monthlyAmountDiff;
-     monthlyAmount+=monthlyAmountDiff;
-     monthlyAmountDiff=secondFileMonthlyAmount-monthlyAmount;
-   }
- }
-
- // 18시 이후가 없으면 반드시 완전 일치.
- // 18시 이후가 있어도 자동 맞춤 후 1,000원 미만만 허용.
- const amountOk=hasLate ? Math.abs(monthlyAmountDiff)<1000 : monthlyAmountDiff===0;
+ const amountOk=false;
 
  return{
    grade,
@@ -374,28 +325,10 @@ function renderDetail(){
  E.monthlyAmount.textContent=formatWon(billing.monthlyAmount);
  E.secondFileAmount.textContent=formatWon(billing.secondFileMonthlyAmount);
  E.amountDiff.textContent=`${billing.monthlyAmountDiff>=0?"+":""}${billing.monthlyAmountDiff.toLocaleString("ko-KR")}원`;
- E.amountStatus.textContent=billing.amountOk
-   ? (billing.monthlyAmountDiff===0 ? "완전 일치" : "1,000원 미만 맞춤")
-   : "자동 맞춤 실패";
- E.amountStatus.className=billing.amountOk?"amount-ok":"amount-error";
- E.amountDiff.className=billing.amountOk?"amount-ok":"amount-error";
-
- if(billing.notify&&billing.lateExtraTotal>0){
-   E.billingGuide.innerHTML=
-     `<b>청구 권장:</b> 기존 평일 적기통보 <strong>${notifyText}</strong> 대신 `+
-     `<strong class="change">${baseText}</strong> 행을 추가하고, `+
-     `평일 기본 수가(${billing.baseRate}) 날짜만 이 행으로 체크하세요. 토요일은 별도 행입니다. `+
-     `18시 초과분 ${billing.lateExtraTotal}분 ÷ 평일 동일 수가 18시 이후 하원 ${billing.attendanceCount}일 (토·일 제외) = `+
-     `${billing.avgExtra}분(반올림). `+
-     `맞춤 청구금액 <strong>${formatWon(billing.monthlyAmount)}</strong> / 두 번째 파일 급여총액 <strong>${formatWon(billing.secondFileMonthlyAmount)}</strong>. `+
-     `${billing.monthlyAmountDiff===0
-       ? "금액을 완전히 맞췄습니다."
-       : "18시 이후 평균 반영으로 인한 차이를 1,000원 미만으로 맞췄습니다."}`;
- }else if(billing.notify){
-   E.billingGuide.innerHTML=`<b>청구 권장:</b> 18시 이후 평균 가산이 없어 기존 적기통보 <strong>${notifyText}</strong>를 유지합니다. 예상 월급액은 <strong>${formatWon(billing.monthlyAmount)}</strong>입니다.`;
- }else{
-   E.billingGuide.innerHTML=`<b>확인 필요:</b> 첫 번째 파일에서 평일 적기통보 기준시간을 찾지 못했습니다.`;
- }
+ E.amountStatus.textContent="가산 검증 필요";
+ E.amountStatus.className="amount-error";
+ E.amountDiff.className="amount-error";
+ E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 실제 시작·종료시간 및 제공분수를 유지하며 토요일과 18시 이후를 분리합니다. 기본수가 참고액과 원본 금액의 차이는 가산 등을 포함할 수 있으며 공단 확정 차액이 아닙니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
@@ -406,7 +339,7 @@ function renderDetail(){
    '<th class="fixed-col col-rate">수가</th>'+
    '<th class="fixed-col col-unit">단가</th>'+
    '<th class="fixed-col col-count">횟수</th>'+
-   '<th class="fixed-col col-amount">맞춤금액</th>'+
+   '<th class="fixed-col col-amount">기본수가액</th>'+
    '<th class="fixed-col col-secondamt">2번째금액</th>'+
    '<th class="fixed-col col-diffamt">차이</th>';
 
@@ -426,7 +359,7 @@ function renderDetail(){
    s+=`<td class="fixed-col col-end"><b>${p.end||"-"}</b></td>`;
    s+=`<td class="fixed-col col-duration">${p.duration==null?"-":fmtDur(p.duration)}</td>`;
    s+=`<td class="fixed-col col-rate">${p.type==="미이용"?`${rateCell(p.rate)}<span class="unused-badge">50%</span>`:rateCell(p.rate)}</td>`;
-   s+=`<td class="fixed-col col-unit">${formatWon(p.unitPrice)}</td>`;
+   s+=`<td class="fixed-col col-unit">${p.unitPrice?formatWon(p.unitPrice):"미확인"}</td>`;
    s+=`<td class="fixed-col col-count"><b>${p.dates.size}</b></td>`;
    s+=`<td class="fixed-col col-amount"><b>${formatWon(p.calculatedSubtotal)}</b>${p.adjustment?`<span class="day-note change">자동보정 ${p.adjustment>0?"+":""}${p.adjustment.toLocaleString("ko-KR")}원</span>`:""}</td>`;
    s+=`<td class="fixed-col col-secondamt"><b>${formatWon(p.secondFileSubtotal)}</b></td>`;
@@ -509,9 +442,9 @@ function download(){
      수가:p.rate,
      단가:p.unitPrice,
      횟수:p.dates.size,
-     맞춤청구금액:p.calculatedSubtotal,
+     기본수가참고액:p.calculatedSubtotal,
      두번째파일금액:p.secondFileSubtotal,
-     금액차이:p.amountDiff,
+     기본수가와원본차이:p.amountDiff,
      적용일자:[...p.dates].join(", ")
    });
  });
@@ -545,10 +478,10 @@ function download(){
    평균계산대상일수:billing.attendanceCount,
    "18시초과분합계":billing.lateExtraTotal,
    청구기본시간:billing.baseStart&&billing.baseEnd?`${billing.baseStart}~${billing.baseEnd}`:"",
-   맞춤청구금액:billing.monthlyAmount,
+   기본수가참고액:billing.monthlyAmount,
    두번째파일급여총액:billing.secondFileMonthlyAmount,
-   금액차이:billing.monthlyAmountDiff,
-   금액맞춤상태:billing.monthlyAmountDiff===0?"완전 일치":(billing.amountOk?"1,000원 미만 맞춤":"자동 맞춤 실패")
+   기본수가와원본차이:billing.monthlyAmountDiff,
+   금액검증상태:"가산 검증 필요"
  }];
  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(summaryRows),"청구요약");
  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(planRows),"청구권장일정");
