@@ -116,7 +116,7 @@ function combine(first,second){
   const sd=s?.providedDuration!=null?s.providedDuration:serviceDuration;
   const billingEnd=s?.start&&sd!=null?clock(mins(s.start)+sd):(s?.end||"");
   const plannedRate=rate(fd),actualRate=rate(sd),rateMatch=!!(f&&s&&plannedRate&&actualRate&&plannedRate===actualRate);
-  const late=s?.status==="출석"&&s?.end&&mins(s.end)>=1080;
+  const late=s?.status==="출석"&&s?.end&&mins(s.end)>1080;
   out.push({
    name:x.name,cert:s?.cert||f?.cert||"",key:x.key,date:x.date,grade:s?.grade||"",copayRate:s?.copayRate||"",
    firstStart:f?.start||"",firstEnd:f?.end||"",secondStart:s?.start||"",secondEnd:s?.end||"",billingEnd,
@@ -137,12 +137,22 @@ function suggest(f,s,planRate,actualRate){
  return`실제 ${actual} (${sign}${diff}분)`;
 }
 
-function applyAverage(rows){
- const m=new Map();
- rows.forEach(r=>{if(r.status!=="출석")return;const w=weekday(r.date);if(w==="토"||w==="일")return;const k=`${r.key}|${r.date.slice(0,7)}`;if(!m.has(k))m.set(k,{days:new Set(),late:new Map()});const x=m.get(k);x.days.add(r.date);if(r.late){const ex=Math.max(0,mins(r.secondEnd)-1080);x.late.set(r.date,Math.max(x.late.get(r.date)||0,ex))}});
- rows.forEach(r=>{const x=m.get(`${r.key}|${r.date.slice(0,7)}`),cnt=x?.days.size||0,total=x?[...x.late.values()].reduce((a,b)=>a+b,0):0;r.attendCount=cnt;r.lateExtra=total;r.avgLate=cnt?clock(1080+Math.round(total/cnt)):""});
+function weekdayNotify(rows){
+ const patterns=new Map();
+ rows.forEach(r=>{if(["토","일"].includes(weekday(r.date))||!r.firstStart||!r.firstEnd)return;const k=`${r.firstStart}|${r.firstEnd}`;if(!patterns.has(k))patterns.set(k,{start:r.firstStart,end:r.firstEnd,count:0});patterns.get(k).count++;});
+ return [...patterns.values()].sort((a,b)=>b.count-a.count)[0]||null;
 }
-
+function lateAverage(rows,notify){
+ const base=notify?rate(duration(notify.start,notify.end)):"";
+ const eligible=rows.filter(r=>base&&r.status==="출석"&&r.secondStart&&r.secondEnd&&mins(r.secondEnd)>1080&&! ["토","일"].includes(weekday(r.date))&&r.actualRate===base&&(!r.plannedRate||r.plannedRate===base));
+ const total=eligible.reduce((sum,r)=>sum+mins(r.secondEnd)-1080,0);
+ return {count:eligible.length,total,avg:eligible.length?Math.round(total/eligible.length):0,dates:new Set(eligible.map(r=>r.date))};
+}
+function applyAverage(rows){
+ const groups=new Map();
+ rows.forEach(r=>{const k=`${r.key}|${r.date.slice(0,7)}`;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);});
+ groups.forEach(list=>{const x=lateAverage(list,weekdayNotify(list));list.forEach(r=>{r.attendCount=x.count;r.lateExtra=x.total;r.avgLate=x.count?clock(1080+x.avg):"";r.averageIncluded=x.dates.has(r.date);});});
+}
 
 const RATE_TABLE_2026 = {
   "3~6시간": {
@@ -182,25 +192,11 @@ function formatWon(value){
 
 function buildBillingPlan(rows){
  const grade=normalizeGrade(rows.find(r=>r.grade)?.grade||"");
- const weekdayRows=rows.filter(r=>weekday(r.date)!=="토"&&weekday(r.date)!=="일");
- const weekdayAttend=weekdayRows.filter(r=>r.status==="출석"&&r.secondStart&&r.secondEnd);
-
- // 전달 적기통보의 대표 평일 시간 = 첫 번째 파일 평일 계획 중 가장 많이 등록된 시간
- const patternCount=new Map();
- weekdayRows.forEach(r=>{
-   if(!r.firstStart||!r.firstEnd)return;
-   const k=`${r.firstStart}|${r.firstEnd}`;
-   if(!patternCount.has(k))patternCount.set(k,{start:r.firstStart,end:r.firstEnd,count:0});
-   patternCount.get(k).count++;
- });
- const notify=[...patternCount.values()].sort((a,b)=>b.count-a.count)[0]||null;
-
- // 18시 이후 초과분 합계 / 실제 평일 출석일수
- const lateExtraTotal=weekdayAttend.reduce((sum,r)=>{
-   return sum+(r.secondEnd&&mins(r.secondEnd)>1080?mins(r.secondEnd)-1080:0);
- },0);
- const attendanceCount=weekdayAttend.length;
- const avgExtra=attendanceCount?Math.round(lateExtraTotal/attendanceCount):0;
+ const notify=weekdayNotify(rows);
+ const average=lateAverage(rows,notify);
+ const lateExtraTotal=average.total;
+ const attendanceCount=average.count;
+ const avgExtra=average.avg;
 
  let baseStart=notify?.start||"";
  let baseEnd=notify?.end||"";
@@ -405,7 +401,7 @@ function renderDetail(){
      `<b>청구 권장:</b> 기존 평일 적기통보 <strong>${notifyText}</strong> 대신 `+
      `<strong class="change">${baseText}</strong> 행을 추가하고, `+
      `기본 수가(${billing.baseRate}) 날짜를 이 행으로 체크하세요. `+
-     `18시 초과분 ${billing.lateExtraTotal}분 ÷ 평일 출석 ${billing.attendanceCount}일 = `+
+     `18시 초과분 ${billing.lateExtraTotal}분 ÷ 동일 수가 18시 이후 하원 ${billing.attendanceCount}일 = `+
      `${billing.avgExtra}분(반올림). `+
      `맞춤 청구금액 <strong>${formatWon(billing.monthlyAmount)}</strong> / 두 번째 파일 급여총액 <strong>${formatWon(billing.secondFileMonthlyAmount)}</strong>. `+
      `${billing.monthlyAmountDiff===0
@@ -549,6 +545,7 @@ function download(){
    실제_종료:r.secondEnd,
    실제수가:r.actualRate,
    "18시이후":r.late?"해당":"",
+   "평균계산포함":r.averageIncluded?"포함":"제외",
    미이용유효:r.status==="미이용"
      ? ((weekday(r.date)!=="토"&&weekday(r.date)!=="일"&&r.firstStart&&r.firstEnd)?"정상":"오류")
      : ""
@@ -561,7 +558,7 @@ function download(){
    등급:billing.grade,
    본인부담률:rows.find(r=>r.copayRate)?.copayRate||"",
    적기통보기준:billing.notify?`${billing.notify.start}~${billing.notify.end}`:"",
-   평일출석일수:billing.attendanceCount,
+   평균계산대상일수:billing.attendanceCount,
    "18시초과분합계":billing.lateExtraTotal,
    청구기본시간:billing.baseStart&&billing.baseEnd?`${billing.baseStart}~${billing.baseEnd}`:"",
    맞춤청구금액:billing.monthlyAmount,
