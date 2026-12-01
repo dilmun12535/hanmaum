@@ -191,6 +191,13 @@ function formatWon(value){
   return `${n.toLocaleString("ko-KR")}원`;
 }
 
+function nightAddition(unit,start,end,provided){
+ if(!unit||!start||!end||!(provided>0))return 0;
+ const a=mins(start),b=mins(end);
+ if(b<a)return 0; // 자정 경과는 별도 확인 대상
+ const late=Math.min(provided,Math.max(0,b-Math.max(a,1080)));
+ return Math.round(unit*0.2*late/provided);
+}
 function buildBillingPlan(rows){
  const grade=normalizeGrade(rows.find(r=>r.grade)?.grade||"");
  const notify=weekdayNotify(rows);
@@ -258,15 +265,17 @@ function buildBillingPlan(rows){
    p.unitPrice=p.type==="미이용" ? Math.round(p.fullUnitPrice/2) : p.fullUnitPrice;
    p.referenceSubtotal=p.unitPrice*p.dates.size;
    p.secondFileSubtotal=[...p.dates].reduce((sum,date)=>sum+(rowByDate.get(date)?.totalAmount||0),0);
-   // 가산 산식 미확인: 기본수가 참고액만 계산하고 확정금액으로 표시하지 않는다.
-   p.calculatedSubtotal=p.referenceSubtotal;
+   // 실제 기록의 가산과 요약시간의 가산은 별도 계산. 절사 기준 미확인으로 원 단위 반올림 추정.
+   p.actualEstimatedAddition=p.type==="미이용"?0:[...p.dates].reduce((sum,date)=>{const r=rowByDate.get(date);return sum+nightAddition(p.fullUnitPrice,r?.secondStart,r?.secondEnd,r?.actualDuration);},0);
+   p.estimatedAddition=p.type==="미이용"?0:nightAddition(p.fullUnitPrice,p.start,p.end,p.duration)*p.dates.size;
+   p.calculatedSubtotal=p.referenceSubtotal+p.estimatedAddition;
    p.amountDiff=p.secondFileSubtotal-p.calculatedSubtotal;
  });
  const secondFileMonthlyAmount=rows.reduce((sum,r)=>sum+((r.status==="출석"||r.status==="미이용")?(r.totalAmount||0):0),0);
  const monthlyAmount=planRows.reduce((sum,p)=>sum+p.calculatedSubtotal,0);
  const monthlyAmountDiff=secondFileMonthlyAmount-monthlyAmount;
  const hasLate=rows.some(r=>r.late);
- const amountOk=false;
+ const amountOk=Math.abs(monthlyAmountDiff)<500;
 
  return{
    grade,
@@ -329,12 +338,14 @@ function renderDetail(){
  E.lateExtraTotal.textContent=`${billing.lateExtraTotal}분`;
  E.billingBase.textContent=baseText;
  E.monthlyAmount.textContent=formatWon(billing.monthlyAmount);
+ $("baseAmount").textContent=formatWon(billing.planRows.reduce((n,p)=>n+p.referenceSubtotal,0));
+ $("nightAmount").textContent=formatWon(billing.planRows.reduce((n,p)=>n+p.estimatedAddition,0));
  E.secondFileAmount.textContent=formatWon(billing.secondFileMonthlyAmount);
  E.amountDiff.textContent=`${billing.monthlyAmountDiff>=0?"+":""}${billing.monthlyAmountDiff.toLocaleString("ko-KR")}원`;
- E.amountStatus.textContent=Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 가산 검증 필요":"500원 미만 · 가산 검증 필요";
- E.amountStatus.className="amount-error";
+ E.amountStatus.textContent=Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 확인 필요":"500원 미만 · 예상 허용 범위";
+ E.amountStatus.className=billing.amountOk?"amount-ok":"amount-error";
  E.amountDiff.className=Math.abs(billing.monthlyAmountDiff)>=500?"amount-error":"";
- E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 기본수가 참고액과 원본 금액의 차이는 가산 등을 포함할 수 있으며 공단 확정 차액이 아닙니다. 참고 차액 기준은 500원 미만입니다.`;
+ E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 예상금액은 기본수가와 18시 이후 20% 시간비례 가산(원 단위 반올림 추정)의 합계이며 공단 확정 차액이 아닙니다. 참고 차액 기준은 500원 미만입니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
@@ -345,7 +356,7 @@ function renderDetail(){
    '<th class="fixed-col col-rate">수가</th>'+
    '<th class="fixed-col col-unit">단가</th>'+
    '<th class="fixed-col col-count">횟수</th>'+
-   '<th class="fixed-col col-amount">기본수가액</th>'+
+   '<th class="fixed-col col-amount">예상금액</th>'+
    '<th class="fixed-col col-secondamt">2번째금액</th>'+
    '<th class="fixed-col col-diffamt">차이</th>';
 
@@ -367,7 +378,7 @@ function renderDetail(){
    s+=`<td class="fixed-col col-rate">${p.type==="미이용"?`${rateCell(p.rate)}<span class="unused-badge">50%</span>`:rateCell(p.rate)}</td>`;
    s+=`<td class="fixed-col col-unit">${p.unitPrice?formatWon(p.unitPrice):"미확인"}</td>`;
    s+=`<td class="fixed-col col-count"><b>${p.dates.size}</b></td>`;
-   s+=`<td class="fixed-col col-amount"><b>${formatWon(p.calculatedSubtotal)}</b>${p.adjustment?`<span class="day-note change">자동보정 ${p.adjustment>0?"+":""}${p.adjustment.toLocaleString("ko-KR")}원</span>`:""}</td>`;
+   s+=`<td class="fixed-col col-amount"><b>${formatWon(p.calculatedSubtotal)}</b><span class="day-note">가산 ${formatWon(p.estimatedAddition)}</span></td>`;
    s+=`<td class="fixed-col col-secondamt"><b>${formatWon(p.secondFileSubtotal)}</b></td>`;
    const rowDiff=p.secondFileSubtotal-p.calculatedSubtotal;
    s+=`<td class="fixed-col col-diffamt ${Math.abs(rowDiff)>=500?"amount-error":"amount-ok"}"><b>${((rowDiff>=0?"+":"")+rowDiff.toLocaleString("ko-KR")+"원")}</b></td>`;
@@ -450,9 +461,12 @@ function download(){
      수가:p.rate,
      단가:p.unitPrice,
      횟수:p.dates.size,
-     기본수가참고액:p.calculatedSubtotal,
+     기본수가참고액:p.referenceSubtotal,
+     예상가산:p.estimatedAddition,
+     실제기록기준예상가산:p.actualEstimatedAddition,
+     예상총액:p.calculatedSubtotal,
      두번째파일금액:p.secondFileSubtotal,
-     기본수가와원본차이:p.amountDiff,
+     예상금액과원본차이:p.amountDiff,
      적용일자:[...p.dates].join(", ")
    });
  });
@@ -488,10 +502,12 @@ function download(){
    평균계산대상일수:billing.attendanceCount,
    "18시초과분합계":billing.lateExtraTotal,
    청구기본시간:billing.baseStart&&billing.baseEnd?`${billing.baseStart}~${billing.baseEnd}`:"",
-   기본수가참고액:billing.monthlyAmount,
+   기본수가참고액:billing.planRows.reduce((n,p)=>n+p.referenceSubtotal,0),
+   예상가산:billing.planRows.reduce((n,p)=>n+p.estimatedAddition,0),
+   예상총액:billing.monthlyAmount,
    두번째파일급여총액:billing.secondFileMonthlyAmount,
-   기본수가와원본차이:billing.monthlyAmountDiff,
-   금액검증상태:Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 가산 검증 필요":"500원 미만 · 가산 검증 필요"
+   예상금액과원본차이:billing.monthlyAmountDiff,
+   금액검증상태:Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 확인 필요":"500원 미만 · 예상 허용 범위"
  }];
  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(summaryRows),"청구요약");
  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(planRows),"청구권장일정");
