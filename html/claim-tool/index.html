@@ -8,6 +8,12 @@
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script defer src="./script.js?v=night-minimum-20261201"></script>
+  <style>
+    .billing-summary div.total-estimate { background:#fef3c7; border-color:#e5c65c; }
+    .billing-summary div.total-source { background:#dbeafe; border-color:#93b9ef; }
+    .billing-summary .total-estimate strong { color:#854d0e; }
+    .billing-summary .total-source strong { color:#1e40af; }
+  </style>
 </head>
 <body>
 <main class="wrap">
@@ -102,8 +108,8 @@
         <div><span>18시 초과분 합계</span><strong id="lateExtraTotal">0분</strong></div>
         <div><span>평일 적기통보 시간</span><strong id="billingBase">-</strong></div>
 
-        <div><span>기본수가</span><strong id="baseAmount">0원</strong></div><div><span>예상 야간가산</span><strong id="nightAmount">0원</strong></div><div><span>예상 총액</span><strong id="monthlyAmount">0원</strong></div>
-        <div><span>두 번째 파일 급여총액</span><strong id="secondFileAmount">0원</strong></div>
+        <div><span>기본수가</span><strong id="baseAmount">0원</strong></div><div><span>예상 야간가산</span><strong id="nightAmount">0원</strong></div><div class="total-estimate"><span>예상 총액</span><strong id="monthlyAmount">0원</strong></div>
+        <div class="total-source"><span>두 번째 파일 급여총액</span><strong id="secondFileAmount">0원</strong></div>
         <div><span>원본과 예상금액 차이</span><strong id="amountDiff">0원</strong></div>
         <div><span>가산 검증 상태</span><strong id="amountStatus">-</strong></div>
       </section>
