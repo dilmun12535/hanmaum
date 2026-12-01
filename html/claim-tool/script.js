@@ -137,14 +137,15 @@ function suggest(f,s,planRate,actualRate){
  return`실제 ${actual} (${sign}${diff}분)`;
 }
 
+function isAverageWeekday(date){return ["월","화","수","목","금"].includes(weekday(date));}
 function weekdayNotify(rows){
  const patterns=new Map();
- rows.forEach(r=>{if(["토","일"].includes(weekday(r.date))||!r.firstStart||!r.firstEnd)return;const k=`${r.firstStart}|${r.firstEnd}`;if(!patterns.has(k))patterns.set(k,{start:r.firstStart,end:r.firstEnd,count:0});patterns.get(k).count++;});
+ rows.forEach(r=>{if(!isAverageWeekday(r.date)||!r.firstStart||!r.firstEnd)return;const k=`${r.firstStart}|${r.firstEnd}`;if(!patterns.has(k))patterns.set(k,{start:r.firstStart,end:r.firstEnd,count:0});patterns.get(k).count++;});
  return [...patterns.values()].sort((a,b)=>b.count-a.count)[0]||null;
 }
 function lateAverage(rows,notify){
  const base=notify?rate(duration(notify.start,notify.end)):"";
- const eligible=rows.filter(r=>base&&r.status==="출석"&&r.secondStart&&r.secondEnd&&mins(r.secondEnd)>1080&&! ["토","일"].includes(weekday(r.date))&&r.actualRate===base&&(!r.plannedRate||r.plannedRate===base));
+ const eligible=rows.filter(r=>base&&r.status==="출석"&&r.secondStart&&r.secondEnd&&mins(r.secondEnd)>1080&&isAverageWeekday(r.date)&&r.actualRate===base&&(!r.plannedRate||r.plannedRate===base));
  const total=eligible.reduce((sum,r)=>sum+mins(r.secondEnd)-1080,0);
  return {count:eligible.length,total,avg:eligible.length?Math.round(total/eligible.length):0,dates:new Set(eligible.map(r=>r.date))};
 }
@@ -401,7 +402,7 @@ function renderDetail(){
      `<b>청구 권장:</b> 기존 평일 적기통보 <strong>${notifyText}</strong> 대신 `+
      `<strong class="change">${baseText}</strong> 행을 추가하고, `+
      `기본 수가(${billing.baseRate}) 날짜를 이 행으로 체크하세요. `+
-     `18시 초과분 ${billing.lateExtraTotal}분 ÷ 동일 수가 18시 이후 하원 ${billing.attendanceCount}일 = `+
+     `18시 초과분 ${billing.lateExtraTotal}분 ÷ 평일 동일 수가 18시 이후 하원 ${billing.attendanceCount}일 (토·일 제외) = `+
      `${billing.avgExtra}분(반올림). `+
      `맞춤 청구금액 <strong>${formatWon(billing.monthlyAmount)}</strong> / 두 번째 파일 급여총액 <strong>${formatWon(billing.secondFileMonthlyAmount)}</strong>. `+
      `${billing.monthlyAmountDiff===0
