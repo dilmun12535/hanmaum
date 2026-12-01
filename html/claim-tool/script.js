@@ -264,7 +264,7 @@ function buildBillingPlan(rows){
 
  planRows.forEach(p=>{
    p.fullUnitPrice=getUnitPrice(p.rate,p.grade||grade);
-   p.unitPrice=p.type==="미이용" ? Math.round(p.fullUnitPrice/2) : p.fullUnitPrice;
+   p.unitPrice=p.type==="미이용" ? Math.round(p.fullUnitPrice/20)*10 : p.fullUnitPrice;
    p.referenceSubtotal=p.unitPrice*p.dates.size;
    p.secondFileSubtotal=[...p.dates].reduce((sum,date)=>sum+(rowByDate.get(date)?.totalAmount||0),0);
    // 실제 기록의 가산과 요약시간의 가산은 별도 계산. 절사 기준 미확인으로 건별 10원 단위 반올림 추정.
@@ -273,6 +273,19 @@ function buildBillingPlan(rows){
    p.calculatedSubtotal=p.referenceSubtotal+p.estimatedAddition;
    p.amountDiff=p.secondFileSubtotal-p.calculatedSubtotal;
  });
+ // 두 번째 파일에 미이용이 있을 때만 적기통보 여부와 무관하게 한 행으로 표시한다.
+ const parts=planRows.filter(p=>p.type==="미이용");
+ const covered=new Set(parts.flatMap(p=>[...p.dates]));
+ const pendingUnused=unused.filter(r=>!covered.has(r.date));
+ const pendingDates=new Set(pendingUnused.map(r=>r.date));
+ const pendingAmount=pendingUnused.reduce((n,r)=>n+(r.totalAmount||0),0);
+ const amount=unused.reduce((n,r)=>n+(r.totalAmount||0),0);
+ const original=unused.reduce((n,r)=>n+(r.totalAmount||0),0);
+ const rates=[...new Set(parts.map(p=>p.rate))];
+ const units=[...new Set(parts.map(p=>p.unitPrice))];
+ const uniform=parts.length===1&&!pendingUnused.length;
+ for(let i=planRows.length-1;i>=0;i--)if(planRows[i].type==="미이용")planRows.splice(i,1);
+ if(unused.length) planRows.push({type:"미이용",pending:pendingUnused.length>0,pendingDates,start:uniform?parts[0].start:"",end:uniform?parts[0].end:"",duration:uniform?parts[0].duration:null,rate:rates.length===1?rates[0]:rates.length?"복수 수가":"-",dates:new Set(unused.map(r=>r.date)),unitPrice:uniform?units[0]:0,referenceSubtotal:amount,secondFileSubtotal:original,actualEstimatedAddition:0,estimatedAddition:0,calculatedSubtotal:amount,amountDiff:original-amount});
  const secondFileMonthlyAmount=rows.reduce((sum,r)=>sum+((r.status==="출석"||r.status==="미이용")?(r.totalAmount||0):0),0);
  const monthlyAmount=planRows.reduce((sum,p)=>sum+p.calculatedSubtotal,0);
  const monthlyAmountDiff=secondFileMonthlyAmount-monthlyAmount;
@@ -296,7 +309,7 @@ function buildBillingPlan(rows){
    hasLate,
    amountOk,
    unusedCount:unused.length,
-   invalidUnusedCount:invalidUnused.length
+   invalidUnusedCount:pendingUnused.length
  };
 }
 
@@ -344,10 +357,10 @@ function renderDetail(){
  $("nightAmount").textContent=formatWon(billing.planRows.reduce((n,p)=>n+p.estimatedAddition,0));
  E.secondFileAmount.textContent=formatWon(billing.secondFileMonthlyAmount);
  E.amountDiff.textContent=`${billing.monthlyAmountDiff>=0?"+":""}${billing.monthlyAmountDiff.toLocaleString("ko-KR")}원`;
- E.amountStatus.textContent=Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 확인 필요":"500원 미만 · 예상 허용 범위";
- E.amountStatus.className=billing.amountOk?"amount-ok":"amount-error";
+ E.amountStatus.textContent=billing.invalidUnusedCount?"미이용 적기통보 확인 필요":Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 확인 필요":"500원 미만 · 예상 허용 범위";
+ E.amountStatus.className=billing.amountOk&&!billing.invalidUnusedCount?"amount-ok":"amount-error";
  E.amountDiff.className=Math.abs(billing.monthlyAmountDiff)>=500?"amount-error":"";
- E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 예상금액은 기본수가와 18시 이후 20% 가산(수가 구간 최소시간 기준, 건별 10원 반올림 추정; 3시간 미만은 실제 제공분수 기준)의 합계이며 공단 확정 차액이 아닙니다. 참고 차액 기준은 500원 미만입니다.`;
+ E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 예상금액은 기본수가와 18시 이후 20% 가산(수가 구간 최소시간 기준, 건별 10원 반올림 추정; 3시간 미만은 실제 제공분수 기준)의 합계이며 공단 확정 차액이 아닙니다. 미이용 행은 두 번째 파일에 기록이 있을 때만 추가하고 원본 금액을 대사 총액에 포함하되 적기통보 확인 전 청구 가능으로 판정하지 않습니다. 참고 차액 기준은 500원 미만입니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
@@ -372,13 +385,13 @@ function renderDetail(){
 
  E.tbody.innerHTML=billing.planRows.map((p,idx)=>{
    let s='<tr>';
-   const typeLabel=p.type==="기본"?"평일 기본":p.type==="미이용"?"미이용":p.type==="추가"?"평일 추가":p.type;
+   const typeLabel=p.pending?"미이용":p.type==="기본"?"평일 기본":p.type==="미이용"?"미이용":p.type==="추가"?"평일 추가":p.type;
    s+=`<td class="fixed-col col-type ${p.type==="미이용"?"unused-row-label":""}">${typeLabel}</td>`;
    s+=`<td class="fixed-col col-start"><b>${p.start||"-"}</b></td>`;
    s+=`<td class="fixed-col col-end"><b>${p.end||"-"}</b></td>`;
    s+=`<td class="fixed-col col-duration">${p.duration==null?"-":fmtDur(p.duration)}</td>`;
-   s+=`<td class="fixed-col col-rate">${p.type==="미이용"?`${rateCell(p.rate)}<span class="unused-badge">50%</span>`:rateCell(p.rate)}</td>`;
-   s+=`<td class="fixed-col col-unit">${p.unitPrice?formatWon(p.unitPrice):"미확인"}</td>`;
+   s+=`<td class="fixed-col col-rate">${p.type==="미이용"?(p.dates.size===0?"-":`${rateCell(p.rate)}<span class="unused-badge">${p.pending?"확인 필요":"50%"}</span>`):rateCell(p.rate)}</td>`;
+   s+=`<td class="fixed-col col-unit">${p.unitPrice?formatWon(p.unitPrice):p.type==="미이용"?(p.dates.size?"-":"0원"):"미확인"}</td>`;
    s+=`<td class="fixed-col col-count"><b>${p.dates.size}</b></td>`;
    s+=`<td class="fixed-col col-amount"><b>${formatWon(p.calculatedSubtotal)}</b><span class="day-note">가산 ${formatWon(p.estimatedAddition)}</span></td>`;
    s+=`<td class="fixed-col col-secondamt"><b>${formatWon(p.secondFileSubtotal)}</b></td>`;
@@ -388,7 +401,7 @@ function renderDetail(){
    for(let d=1;d<=days;d++){
      const dt=`${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
      const checked=p.dates.has(dt);
-     s+=checked
+     s+=checked && p.pendingDates?.has(dt) ? `<td><span class="mini-check" style="background:#f59e0b;color:white" title="적기통보 확인 필요">!</span></td>` : checked
        ? `<td><span class="claim-check checked ${p.type==="미이용"?"unused-checked":""}">✓</span></td>`
        : `<td><span class="claim-check"></span></td>`;
    }
@@ -454,7 +467,7 @@ function download(){
  const planRows=[];
  billing.planRows.forEach((p,idx)=>{
    planRows.push({
-     구분:p.type==="기본"?"평일 기본":p.type==="미이용"?"미이용":p.type==="추가"?"평일 추가":p.type,
+     구분:p.pending?"미이용 확인(원본금액 참고)":p.type==="기본"?"평일 기본":p.type==="미이용"?"미이용":p.type==="추가"?"평일 추가":p.type,
      시작시간:p.start,
      종료시간:p.end,
      제공시간:p.duration==null?"":fmtDur(p.duration),

@@ -29,6 +29,24 @@ function check(){if(active&&lastActivity()&&Date.now()-lastActivity()>=LIMIT)voi
 for(const event of ['pointerdown','keydown','touchstart','scroll']){
   window.addEventListener(event,()=>markActivity(),{passive:true,capture:true});
 }
+// 같은 출처 iframe의 실제 사용자 활동도 부모 세션에 반영.
+const watchedDocuments = new WeakSet();
+const watchedFrames = new WeakSet();
+function watchDocument(doc){
+  if(watchedDocuments.has(doc))return;
+  watchedDocuments.add(doc);
+  for(const event of ['pointerdown','keydown','touchstart','scroll','wheel','input','change']){
+    doc.addEventListener(event,e=>{if(e.isTrusted)markActivity(true);},{passive:true,capture:true});
+  }
+  const scan=()=>doc.querySelectorAll('iframe').forEach(frame=>{
+    const attach=()=>{try{if(frame.contentDocument)watchDocument(frame.contentDocument);}catch{}};
+    if(!watchedFrames.has(frame)){watchedFrames.add(frame);frame.addEventListener('load',attach);}
+    attach();
+  });
+  scan();
+  new MutationObserver(scan).observe(doc.documentElement,{childList:true,subtree:true});
+}
+watchDocument(document);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)check();});
 window.addEventListener('focus',check);
 window.addEventListener('storage',e=>{if(e.key===KEY)check();});
