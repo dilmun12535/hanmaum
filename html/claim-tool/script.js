@@ -202,18 +202,24 @@ function buildBillingPlan(rows){
  const baseStart=notify?.start||"", baseEnd=notify?.end||"";
  const baseDuration=baseStart&&baseEnd?duration(baseStart,baseEnd):null;
  const baseRate=rate(baseDuration);
- // 실제 제공기록을 보존: 동일 시간, 제공분수, 등급, 요일 유형만 통합.
+ // 요일 유형·실제 수가·등급별 요약. 원본 일자별 기록은 변경하지 않는다.
  const groups=new Map(), planRows=[];
- rows.filter(r=>r.status==="출석"&&r.secondStart&&r.secondEnd).forEach(r=>{
+ rows.filter(r=>r.status==="출석"&&r.secondStart&&r.secondEnd).sort((a,b)=>a.date.localeCompare(b.date)).forEach(r=>{
    const day=isAverageWeekday(r.date)?"평일":weekday(r.date)==="토"?"토요일":"일요일";
-   const late=mins(r.secondEnd)>1080;
-   const type=day+(late?" 18시 이후":day==="평일"?(r.actualRate===baseRate?" 일반":" 추가"):"");
-   const key=JSON.stringify([type,r.secondStart,r.secondEnd,r.actualDuration,r.actualRate,r.grade]);
+   const type=day==="평일"?(r.actualRate===baseRate?"평일 기본":"평일 추가"):day;
+   const key=JSON.stringify([type,r.actualRate,normalizeGrade(r.grade)||grade]);
    if(!groups.has(key))groups.set(key,{type,start:r.secondStart,end:r.secondEnd,duration:r.actualDuration,rate:r.actualRate,grade:r.grade,dates:new Set(),lateMinutes:0});
    const p=groups.get(key);p.dates.add(r.date);p.lateMinutes+=Math.max(0,mins(r.secondEnd)-1080);
  });
- planRows.push(...groups.values());
- planRows.sort((a,b)=>a.type.localeCompare(b.type,"ko")||a.end.localeCompare(b.end));
+ for(const p of groups.values()){
+   if(p.type==="평일 기본"&&baseStart&&baseEnd){
+     const end=p.lateMinutes?clock(1080+Math.round(p.lateMinutes/p.dates.size)):baseEnd;
+     if(rate(duration(baseStart,end))===p.rate){p.start=baseStart;p.end=end;p.duration=duration(baseStart,end);}
+   }
+   planRows.push(p);
+ }
+ const order={"평일 기본":0,"토요일":1,"일요일":2,"평일 추가":3};
+ planRows.sort((a,b)=>order[a.type]-order[b.type]||a.rate.localeCompare(b.rate,"ko"));
  // 미이용 적기통보 유효성
  const unused=rows.filter(r=>r.status==="미이용");
  const validUnused=unused.filter(r=>{
@@ -328,7 +334,7 @@ function renderDetail(){
  E.amountStatus.textContent="가산 검증 필요";
  E.amountStatus.className="amount-error";
  E.amountDiff.className="amount-error";
- E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 실제 시작·종료시간 및 제공분수를 유지하며 토요일과 18시 이후를 분리합니다. 기본수가 참고액과 원본 금액의 차이는 가산 등을 포함할 수 있으며 공단 확정 차액이 아닙니다.`;
+ E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 기본수가 참고액과 원본 금액의 차이는 가산 등을 포함할 수 있으며 공단 확정 차액이 아닙니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
@@ -439,6 +445,8 @@ function download(){
      시작시간:p.start,
      종료시간:p.end,
      제공시간:p.duration==null?"":fmtDur(p.duration),
+     실제18시초과분:p.lateMinutes||0,
+     시간구분:"요약 참고시간",
      수가:p.rate,
      단가:p.unitPrice,
      횟수:p.dates.size,
@@ -461,6 +469,8 @@ function download(){
    실제_시작:r.secondStart,
    실제_종료:r.secondEnd,
    실제수가:r.actualRate,
+   실제제공분수:r.actualDuration,
+   실제급여총액:r.totalAmount,
    "18시이후":r.late?"해당":"",
    "평균계산포함":r.averageIncluded?"포함":"제외",
    미이용유효:r.status==="미이용"
