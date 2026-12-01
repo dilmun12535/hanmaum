@@ -196,7 +196,9 @@ function nightAddition(unit,start,end,provided){
  const a=mins(start),b=mins(end);
  if(b<a)return 0; // 자정 경과는 별도 확인 대상
  const late=Math.min(provided,Math.max(0,b-Math.max(a,1080)));
- return Math.round(unit*0.2*late/provided/10)*10;
+ const minimum={"3~6시간":180,"6~8시간":360,"8~10시간":480,"10~13시간":600,"13시간 초과":780}[rate(provided)];
+ // 3시간 미만은 기준 미확인: 기존 실제 제공분수 방식 유지.
+ return Math.round(unit*0.2*late/(minimum||provided)/10)*10;
 }
 function buildBillingPlan(rows){
  const grade=normalizeGrade(rows.find(r=>r.grade)?.grade||"");
@@ -345,7 +347,7 @@ function renderDetail(){
  E.amountStatus.textContent=Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 확인 필요":"500원 미만 · 예상 허용 범위";
  E.amountStatus.className=billing.amountOk?"amount-ok":"amount-error";
  E.amountDiff.className=Math.abs(billing.monthlyAmountDiff)>=500?"amount-error":"";
- E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 예상금액은 기본수가와 18시 이후 20% 시간비례 가산(건별 10원 단위 반올림 추정)의 합계이며 공단 확정 차액이 아닙니다. 참고 차액 기준은 500원 미만입니다.`;
+ E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 예상금액은 기본수가와 18시 이후 20% 가산(수가 구간 최소시간 기준, 건별 10원 반올림 추정; 3시간 미만은 실제 제공분수 기준)의 합계이며 공단 확정 차액이 아닙니다. 참고 차액 기준은 500원 미만입니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
