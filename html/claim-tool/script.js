@@ -46,7 +46,8 @@ function parseSecond(book){
    out.push({
      name:rowName,cert:meta.cert||"",birth:meta.birth,key:personKey(rowName,meta.cert,meta.birth),date,start:tr.start,end:tr.end,status:detectStatus(r),grade:meta.grade,copayRate:meta.copayRate||"",sheet:sn,
      totalAmount:parseMoney(h.total>=0?r[h.total]:""),
-     providedDuration:parseProvidedDuration(h.provided>=0?r[h.provided]:"")
+     providedDuration:parseProvidedDuration(h.provided>=0?r[h.provided]:""),
+     components:[h.general,h.night,h.saturday,h.holiday].every(c=>c>=0&&txt(r[c])!=="")?{base:parseMoney(r[h.general]),night:parseMoney(r[h.night]),saturday:parseMoney(r[h.saturday]),holiday:parseMoney(r[h.holiday])}:null
    });
   }
  });
@@ -61,7 +62,7 @@ function findHeader(rows){
   const n=r.findIndex(v=>v==="수급자명"||v==="고객명"||v==="성명");
   const total=r.findIndex(v=>v==="급여총액"||v.includes("급여총액"));
   const provided=r.findIndex(v=>v.includes("제공시간"));
-  if(d>=0&&t>=0)return{row:i,date:d,time:t,name:n,total,provided}
+  if(d>=0&&t>=0)return{row:i,date:d,time:t,name:n,total,provided,general:r.indexOf("일반"),night:r.indexOf("야간"),saturday:r.indexOf("토요일"),holiday:r.indexOf("공휴일")}
  }
  return null
 }
@@ -137,14 +138,15 @@ function combine(first,second){
   // 예상급여비용의 제공시간은 직원동행 없는 외출 등이 이미 차감된 최종 청구 이용시간이다.
   // 값이 있으면 서비스 시작~종료 단순 차이보다 제공시간을 우선하여 수가 구간을 판정한다.
   const sd=s?.providedDuration!=null?s.providedDuration:serviceDuration;
-  const billingEnd=s?.start&&sd!=null?clock(mins(s.start)+sd):(s?.end||"");
+  const billingEnd=s?.end||"";
+  const deductedMinutes=s?.status==="출석"&&serviceDuration!=null&&sd!=null?Math.max(0,serviceDuration-sd):0;
   const plannedRate=rate(fd),actualRate=rate(sd),rateMatch=!!(f&&s&&plannedRate&&actualRate&&plannedRate===actualRate);
   const late=s?.status==="출석"&&s?.end&&mins(s.end)>1080;
   out.push({
    name:x.name,cert:s?.cert||f?.cert||"",key:x.key,date:x.date,grade:s?.grade||"",copayRate:s?.copayRate||"",
-   firstStart:f?.start||"",firstEnd:f?.end||"",secondStart:s?.start||"",secondEnd:s?.end||"",billingEnd,
+   firstStart:f?.start||"",firstEnd:f?.end||"",secondStart:s?.start||"",secondEnd:s?.end||"",billingEnd,deductedMinutes,
    status:s?.status||"",plannedDuration:fd,actualDuration:sd,plannedRate,actualRate,rateMatch,late,
-   suggestion:suggest(f,s,plannedRate,actualRate),totalAmount:s?.totalAmount||0
+   suggestion:suggest(f,s,plannedRate,actualRate),totalAmount:s?.totalAmount||0,components:s?.components||null
   });
  });
  applyAverage(out);return out
@@ -244,18 +246,18 @@ function buildBillingPlan(rows){
    const p=groups.get(key);p.dates.add(r.date);p.lateMinutes+=Math.max(0,mins(r.secondEnd)-1080);
  });
  for(const p of groups.values()){
-   if(p.type==="평일 기본"&&baseStart&&baseEnd){
+   const records=rows.filter(r=>p.dates.has(r.date)&&r.status==="출석");
+   const adjusted=records.filter(r=>r.deductedMinutes>0);
+   p.deductedMinutes=adjusted.reduce((sum,r)=>sum+r.deductedMinutes,0);
+   p.deductedCount=adjusted.length;
+   p.timeReview=records.some(r=>r.actualDuration!=null&&duration(r.secondStart,r.secondEnd)!==r.actualDuration);
+   if(p.timeReview){
+     const sample=adjusted[0]||records.find(r=>r.actualDuration!=null&&duration(r.secondStart,r.secondEnd)!==r.actualDuration);
+     if(sample){p.start=sample.secondStart;p.end=sample.secondEnd;p.duration=sample.actualDuration;}
+   }else if(p.type==="평일 기본"&&baseStart&&baseEnd){
      const end=p.lateMinutes?clock(1080+Math.round(p.lateMinutes/p.dates.size)):baseEnd;
      if(rate(duration(baseStart,end))===p.rate){p.start=baseStart;p.end=end;p.duration=duration(baseStart,end);}
    }
-   // 실제 제공분수와 시각 차이가 다르면 원본 시각을 임의로 청구시간으로 제시하지 않는다.
-   if(p.start&&p.end&&p.duration!=null&&(duration(p.start,p.end)!==p.duration||rate(duration(p.start,p.end))!==p.rate)){
-     p.timeReview=true;
-     p.originalEnd=p.end;
-     p.end=clock(mins(p.start)+p.duration);
-   }
-   // 대표시간이 정상이어도 그룹 내 차감 기록은 별도 확인 대상으로 표시.
-   p.timeReview=p.timeReview||rows.some(r=>p.dates.has(r.date)&&r.status==="출석"&&r.secondStart&&r.secondEnd&&r.actualDuration!=null&&duration(r.secondStart,r.secondEnd)!==r.actualDuration);
    planRows.push(p);
  }
  const order={"평일 기본":0,"토요일":1,"일요일":2,"평일 추가":3};
@@ -298,9 +300,14 @@ function buildBillingPlan(rows){
    p.unitPrice=p.type==="미이용" ? Math.round(p.fullUnitPrice/20)*10 : p.fullUnitPrice;
    p.referenceSubtotal=p.unitPrice*p.dates.size;
    p.secondFileSubtotal=[...p.dates].reduce((sum,date)=>sum+(rowByDate.get(date)?.totalAmount||0),0);
-   // 실제 기록의 가산과 요약시간의 가산은 별도 계산. 절사 기준 미확인으로 건별 10원 단위 반올림 추정.
-   p.actualEstimatedAddition=p.type==="미이용"?0:[...p.dates].reduce((sum,date)=>{const r=rowByDate.get(date);return sum+nightAddition(p.fullUnitPrice,r?.secondStart,r?.secondEnd,r?.actualDuration);},0);
-   p.estimatedAddition=p.type==="미이용"?0:nightAddition(p.fullUnitPrice,p.start,p.end,p.duration)*p.dates.size;
+   // 금액 대사는 요약시간이 아니라 날짜별 원본 구성항목으로 독립 합산한다.
+   const daily=[...p.dates].map(date=>rowByDate.get(date));
+   p.actualEstimatedAddition=p.type==="미이용"?0:daily.reduce((sum,r)=>sum+nightAddition(p.fullUnitPrice,r?.secondStart,r?.secondEnd,r?.actualDuration),0);
+   p.summaryEstimatedAddition=p.type==="미이용"?0:nightAddition(p.fullUnitPrice,p.start,p.end,p.duration)*p.dates.size;
+   if(p.type!=="미이용"){
+     p.referenceSubtotal=daily.reduce((sum,r)=>sum+(r?.components?.base??p.fullUnitPrice),0);
+     p.estimatedAddition=daily.reduce((sum,r)=>{const c=r?.components;return sum+(c?Math.round((c.base+c.night+c.saturday+c.holiday)/10)*10-c.base:nightAddition(p.fullUnitPrice,r?.secondStart,r?.secondEnd,r?.actualDuration));},0);
+   }else p.estimatedAddition=0;
    p.calculatedSubtotal=p.referenceSubtotal+p.estimatedAddition;
    p.amountDiff=p.secondFileSubtotal-p.calculatedSubtotal;
  });
@@ -391,7 +398,7 @@ function renderDetail(){
  E.amountStatus.textContent=billing.invalidUnusedCount?"미이용 적기통보 확인 필요":Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 확인 필요":"500원 미만 · 예상 허용 범위";
  E.amountStatus.className=billing.amountOk&&!billing.invalidUnusedCount?"amount-ok":"amount-error";
  E.amountDiff.className=Math.abs(billing.monthlyAmountDiff)>=500?"amount-error":"";
- E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 환산·확인 필요 표시는 실제 제공분수와 시작·종료시간 차이가 다른 기록으로, 원본 및 공단의 차감 입력 방식을 확인해야 합니다. 예상금액은 기본수가와 18시 이후 20% 가산(수가 구간 최소시간 기준, 건별 10원 반올림 추정; 3시간 미만은 실제 제공분수 기준)의 합계이며 공단 확정 차액이 아닙니다. 미이용 행은 두 번째 파일에 기록이 있을 때만 추가하고 원본 금액을 대사 총액에 포함하되 적기통보 확인 전 청구 가능으로 판정하지 않습니다. 참고 차액 기준은 500원 미만입니다.`;
+ E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 차감 표시 행은 원본 등·하원시간과 실제 제공시간을 유지합니다. 차감 사유 및 공단 반영 여부를 확인해야 합니다. 예상금액은 두 번째 파일의 일별 일반·야간·토요일·공휴일 구성항목을 합산하고 10원 단위 반올림합니다. 구성항목이 없으면 실제 제공시간 기준 추정식을 사용합니다. 요약시간 입력 시 공단 금액과는 다를 수 있습니다. 미이용 행은 두 번째 파일에 기록이 있을 때만 추가하고 원본 금액을 대사 총액에 포함하되 적기통보 확인 전 청구 가능으로 판정하지 않습니다. 참고 차액 기준은 500원 미만입니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
@@ -419,12 +426,12 @@ function renderDetail(){
    const typeLabel=p.pending?"미이용":p.type==="기본"?"평일 기본":p.type==="미이용"?"미이용":p.type==="추가"?"평일 추가":p.type;
    s+=`<td class="fixed-col col-type ${p.type==="미이용"?"unused-row-label":""}">${typeLabel}</td>`;
    s+=`<td class="fixed-col col-start"><b>${p.start||"-"}</b></td>`;
-   s+=`<td class="fixed-col col-end"><b>${p.end||"-"}</b>${p.timeReview?'<span class="day-note" style="color:#b45309">환산·확인 필요</span>':""}</td>`;
+   s+=`<td class="fixed-col col-end"><b>${p.end||"-"}</b>${p.timeReview?`<span class="day-note" style="color:#b45309">${p.deductedMinutes?`차감 ${p.deductedMinutes}분 (${p.deductedCount}일)`:"시간 확인 필요"}</span>`:""}</td>`;
    s+=`<td class="fixed-col col-duration">${p.duration==null?"-":fmtDur(p.duration)}</td>`;
    s+=`<td class="fixed-col col-rate">${p.type==="미이용"?(p.dates.size===0?"-":`${rateCell(p.rate)}<span class="unused-badge">${p.pending?"확인 필요":"50%"}</span>`):rateCell(p.rate)}</td>`;
    s+=`<td class="fixed-col col-unit">${p.unitPrice?formatWon(p.unitPrice):p.type==="미이용"?(p.dates.size?"-":"0원"):"미확인"}</td>`;
    s+=`<td class="fixed-col col-count"><b>${p.dates.size}</b></td>`;
-   s+=`<td class="fixed-col col-amount"><b>${formatWon(p.calculatedSubtotal)}</b><span class="day-note">가산 ${formatWon(p.estimatedAddition)}</span></td>`;
+   s+=`<td class="fixed-col col-amount"><b>${formatWon(p.calculatedSubtotal)}</b><span class="day-note">가산 합계 ${formatWon(p.estimatedAddition)}</span></td>`;
    s+=`<td class="fixed-col col-secondamt"><b>${formatWon(p.secondFileSubtotal)}</b></td>`;
    const rowDiff=p.secondFileSubtotal-p.calculatedSubtotal;
    s+=`<td class="fixed-col col-diffamt ${Math.abs(rowDiff)>=500?"amount-error":"amount-ok"}"><b>${((rowDiff>=0?"+":"")+rowDiff.toLocaleString("ko-KR")+"원")}</b></td>`;
@@ -461,6 +468,7 @@ function renderDetail(){
         ? '<span class="mini-check unused">✓</span><span class="day-note">정상</span>'
         : '<span class="mini-check warn">!</span><span class="day-note change">적기통보/평일 확인</span>';
    }],
+   ["차감시간",r=>r?.deductedMinutes?`<span class="day-note" style="color:#b45309" title="외출 등 차감 사유 확인">${r.deductedMinutes}분</span>`:""],
    ["18시 이후",r=>r?.late?`<span class="lateTxt">${r.secondEnd}</span>`:""]
  ];
 
@@ -502,14 +510,17 @@ function download(){
      시작시간:p.start,
      종료시간:p.end,
      제공시간:p.duration==null?"":fmtDur(p.duration),
+     차감합계분:p.deductedMinutes||0,
+     차감일수:p.deductedCount||0,
      실제18시초과분:p.lateMinutes||0,
-     시간구분:p.timeReview?"제공시간 차감 확인 필요 (환산 참고시간)":"요약 참고시간",
+     시간구분:p.timeReview?"원본 시각 유지 · 차감 확인 필요":"요약 참고시간",
      수가:p.rate,
      단가:p.unitPrice,
      횟수:p.dates.size,
      기본수가참고액:p.referenceSubtotal,
      예상가산:p.estimatedAddition,
      실제기록기준예상가산:p.actualEstimatedAddition,
+     요약시간기준예상가산:p.summaryEstimatedAddition??0,
      예상총액:p.calculatedSubtotal,
      두번째파일금액:p.secondFileSubtotal,
      예상금액과원본차이:p.amountDiff,
@@ -530,6 +541,7 @@ function download(){
    실제_종료:r.secondEnd,
    실제수가:r.actualRate,
    실제제공분수:r.actualDuration,
+   차감분수:r.deductedMinutes||0,
    실제급여총액:r.totalAmount,
    "18시이후":r.late?"해당":"",
    "평균계산포함":r.averageIncluded?"포함":"제외",
