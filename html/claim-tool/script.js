@@ -27,7 +27,9 @@ function parseFirst(book){
  const out=[];
  book.SheetNames.forEach(sn=>{
   const rows=XLSX.utils.sheet_to_json(book.Sheets[sn],{header:1,defval:"",raw:true});
-  rows.forEach(r=>{const date=pDate(r?.[0]),st=pTime(r?.[1]),en=pTime(r?.[2]),name=cName(r?.[3]),cert=cleanCert(r?.[4]);if(date&&validName(name)&&(st||en))out.push({name,cert,key:personKey(name,cert),date,start:st,end:en,sheet:sn})});
+  let certCol=-1,birthCol=-1;
+  rows.forEach(r=>{const headers=r.map(v=>txt(v).replace(/\s/g,""));const ci=headers.findIndex(v=>v.includes("인정번호")),bi=headers.findIndex(v=>v.includes("생년월일")||v==="생일");if(ci>=0)certCol=ci;if(bi>=0)birthCol=bi;
+   const date=pDate(r?.[0]),st=pTime(r?.[1]),en=pTime(r?.[2]),name=cName(r?.[3]),cert=cleanCert(r?.[certCol>=0?certCol:4]),birth=birthCol>=0?birthDate(r[birthCol]):birthDate(txt(r[3]).match(/\(([^)]+)\)/)?.[1]);if(date&&validName(name)&&(st||en))out.push({name,cert,birth,key:personKey(name,cert,birth),date,start:st,end:en,sheet:sn})});
  });
  return unique(out,r=>`${r.key}|${r.date}|${r.start}|${r.end}`);
 }
@@ -42,7 +44,7 @@ function parseSecond(book){
    const tr=pRange(r[h.time]),rowName=h.name>=0&&validName(cName(r[h.name]))?cName(r[h.name]):meta.name;
    if(!validName(rowName))continue;
    out.push({
-     name:rowName,cert:meta.cert||"",key:personKey(rowName,meta.cert),date,start:tr.start,end:tr.end,status:detectStatus(r),grade:meta.grade,copayRate:meta.copayRate||"",sheet:sn,
+     name:rowName,cert:meta.cert||"",birth:meta.birth,key:personKey(rowName,meta.cert,meta.birth),date,start:tr.start,end:tr.end,status:detectStatus(r),grade:meta.grade,copayRate:meta.copayRate||"",sheet:sn,
      totalAmount:parseMoney(h.total>=0?r[h.total]:""),
      providedDuration:parseProvidedDuration(h.provided>=0?r[h.provided]:"")
    });
@@ -64,9 +66,10 @@ function findHeader(rows){
  return null
 }
 function findMeta(rows,sn){
- let name="",grade="",cert="",copayRate="";
+ let name="",grade="",cert="",copayRate="",birth="";
  for(let i=0;i<Math.min(rows.length,20);i++){const r=rows[i]||[];for(let j=0;j<r.length;j++){const v=txt(r[j]).replace(/\s+/g,"");
   if(!name&&["수급자","수급자명","고객명","성명","대상자"].some(k=>v.includes(k))){for(let o=1;o<=4;o++){const n=cName(r[j+o]);if(validName(n)){name=n;break}}}
+  if(!birth&&v.includes("생년월일")){birth=birthDate(v.replace(/^.*생년월일[:：]?/,""));for(let o=1;!birth&&o<=4;o++)birth=birthDate(r[j+o]);}
   if(!grade&&v==="등급"){for(let o=1;o<=3;o++){const g=txt(r[j+o]).replace(/\s+/g,"");if(/^[1-5]등급$|인지지원등급/.test(g)){grade=g;break}}}
   if(!cert&&(v.includes("인정번호")||v.includes("장기요양인정번호"))){for(let o=1;o<=4;o++){const c=cleanCert(r[j+o]);if(c){cert=c;break}}}
   if(!copayRate&&v.includes("본인부담률")){
@@ -80,7 +83,7 @@ function findMeta(rows,sn){
   }
  }}
  if(!name){const n=cName(sn.replace(/^(report|page)\s*\d*/i,""));if(validName(n))name=n}
- return{name,grade,cert,copayRate}
+ return{name,grade,cert,copayRate,birth}
 }
 function detectStatus(r){const a=(r||[]).map(v=>txt(v).replace(/\s+/g,""));if(a.some(v=>v.includes("결석")))return"결석";if(a.some(v=>v.includes("미이용")))return"미이용";return"출석"}
 
@@ -102,11 +105,31 @@ function normalizeCopayRate(value){
  return t;
 }
 
-function cleanCert(v){return txt(v).replace(/\s+/g,"").toUpperCase()}
-function personKey(name,cert){const n=nName(name),c=cleanCert(cert);return c?`${n}|${c}`:n}
+function cleanCert(v){const t=txt(v).replace(/\s+/g,"").toUpperCase();return /^L?\d{8,12}$/.test(t)?t.replace(/^L?/,"L"):"";}
+function birthDate(v){let t=txt(v),d="";if(/^\d{8}$/.test(t))d=pDate(t.slice(0,4)+"-"+t.slice(4,6)+"-"+t.slice(6));else d=pDate(v);if(!d){const m=t.match(/^(\d{2})[.\/-]?(\d{2})[.\/-]?(\d{2})$/);if(m)d=`${Number(m[1])>26?19:20}${m[1]}-${m[2]}-${m[3]}`;}if(!d)return "";const [y,m,day]=d.split("-").map(Number),x=new Date(y,m-1,day);return y>=1900&&y<=2026&&x.getMonth()===m-1&&x.getDate()===day?d:"";}
+function baseName(n){return nName(n).replace(/[a-z]+$/i,"");}
+function personKey(name,cert,birth){return cert?`cert:${cert}`:`name:${nName(name)}|${birth||""}`;}
+function reconcile(first,second){
+ const people=[...new Map(second.map(r=>[r.key,r])).values()];
+ const plans=[...new Map(first.map(r=>[r.key,r])).values()];
+ const links=new Map();
+ for(const f of plans){
+  const compatible=p=>!(f.cert&&p.cert&&f.cert!==p.cert)&&!(f.birth&&p.birth&&f.birth!==p.birth);
+  const exact=f.cert?people.filter(p=>p.cert===f.cert):[];
+  const same=people.filter(p=>baseName(p.name)===baseName(f.name)&&compatible(p));
+  const born=f.birth?same.filter(p=>p.birth===f.birth):[];
+  const named=same.filter(p=>nName(p.name)===nName(f.name));
+  const peers=plans.filter(p=>baseName(p.name)===baseName(f.name));
+  const candidates=exact.length?exact:born.length?born:(named.length===1&&same.length===1&&peers.length===1?named:(same.length===1&&peers.length===1?same:[]));
+  if(candidates.length===1)links.set(f.key,candidates[0]);
+ }
+ // Do not collapse distinct plan identities onto one actual identity.
+ const counts=new Map();for(const p of links.values())counts.set(p.key,(counts.get(p.key)||0)+1);
+ return first.map(r=>{const p=links.get(r.key);return p&&counts.get(p.key)===1?{...r,key:p.key,name:p.name,cert:p.cert||r.cert,birth:p.birth||r.birth}:r;});
+}
 
 function combine(first,second){
- const fm=group(first),sm=group(second),keys=new Set([...fm.keys(),...sm.keys()]),out=[];
+ const fm=group(reconcile(first,second)),sm=group(second),keys=new Set([...fm.keys(),...sm.keys()]),out=[];
  [...keys].sort().forEach(k=>{
   const f=fm.get(k),s=sm.get(k),x=s||f;if(!x)return;
   const fd=f?.start&&f?.end?duration(f.start,f.end):null;
@@ -225,6 +248,14 @@ function buildBillingPlan(rows){
      const end=p.lateMinutes?clock(1080+Math.round(p.lateMinutes/p.dates.size)):baseEnd;
      if(rate(duration(baseStart,end))===p.rate){p.start=baseStart;p.end=end;p.duration=duration(baseStart,end);}
    }
+   // 실제 제공분수와 시각 차이가 다르면 원본 시각을 임의로 청구시간으로 제시하지 않는다.
+   if(p.start&&p.end&&p.duration!=null&&(duration(p.start,p.end)!==p.duration||rate(duration(p.start,p.end))!==p.rate)){
+     p.timeReview=true;
+     p.originalEnd=p.end;
+     p.end=clock(mins(p.start)+p.duration);
+   }
+   // 대표시간이 정상이어도 그룹 내 차감 기록은 별도 확인 대상으로 표시.
+   p.timeReview=p.timeReview||rows.some(r=>p.dates.has(r.date)&&r.status==="출석"&&r.secondStart&&r.secondEnd&&r.actualDuration!=null&&duration(r.secondStart,r.secondEnd)!==r.actualDuration);
    planRows.push(p);
  }
  const order={"평일 기본":0,"토요일":1,"일요일":2,"평일 추가":3};
@@ -360,7 +391,7 @@ function renderDetail(){
  E.amountStatus.textContent=billing.invalidUnusedCount?"미이용 적기통보 확인 필요":Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 확인 필요":"500원 미만 · 예상 허용 범위";
  E.amountStatus.className=billing.amountOk&&!billing.invalidUnusedCount?"amount-ok":"amount-error";
  E.amountDiff.className=Math.abs(billing.monthlyAmountDiff)>=500?"amount-error":"";
- E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 예상금액은 기본수가와 18시 이후 20% 가산(수가 구간 최소시간 기준, 건별 10원 반올림 추정; 3시간 미만은 실제 제공분수 기준)의 합계이며 공단 확정 차액이 아닙니다. 미이용 행은 두 번째 파일에 기록이 있을 때만 추가하고 원본 금액을 대사 총액에 포함하되 적기통보 확인 전 청구 가능으로 판정하지 않습니다. 참고 차액 기준은 500원 미만입니다.`;
+ E.billingGuide.textContent=`평일 동일 수가 18시 이후 ${billing.attendanceCount}일, 초과 ${billing.lateExtraTotal}분, 평균 ${billing.avgExtra}분(참고용). 요일·수가별 요약시간입니다. 평일 기본 행은 실제 초과분을 해당 행 전체 일수에 배분한 참고시간이며 실제 기록은 일자별 상세에서 확인하세요. 공단 입력용 확정시간이 아닙니다. 환산·확인 필요 표시는 실제 제공분수와 시작·종료시간 차이가 다른 기록으로, 원본 및 공단의 차감 입력 방식을 확인해야 합니다. 예상금액은 기본수가와 18시 이후 20% 가산(수가 구간 최소시간 기준, 건별 10원 반올림 추정; 3시간 미만은 실제 제공분수 기준)의 합계이며 공단 확정 차액이 아닙니다. 미이용 행은 두 번째 파일에 기록이 있을 때만 추가하고 원본 금액을 대사 총액에 포함하되 적기통보 확인 전 청구 가능으로 판정하지 않습니다. 참고 차액 기준은 500원 미만입니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
@@ -388,7 +419,7 @@ function renderDetail(){
    const typeLabel=p.pending?"미이용":p.type==="기본"?"평일 기본":p.type==="미이용"?"미이용":p.type==="추가"?"평일 추가":p.type;
    s+=`<td class="fixed-col col-type ${p.type==="미이용"?"unused-row-label":""}">${typeLabel}</td>`;
    s+=`<td class="fixed-col col-start"><b>${p.start||"-"}</b></td>`;
-   s+=`<td class="fixed-col col-end"><b>${p.end||"-"}</b></td>`;
+   s+=`<td class="fixed-col col-end"><b>${p.end||"-"}</b>${p.timeReview?'<span class="day-note" style="color:#b45309">환산·확인 필요</span>':""}</td>`;
    s+=`<td class="fixed-col col-duration">${p.duration==null?"-":fmtDur(p.duration)}</td>`;
    s+=`<td class="fixed-col col-rate">${p.type==="미이용"?(p.dates.size===0?"-":`${rateCell(p.rate)}<span class="unused-badge">${p.pending?"확인 필요":"50%"}</span>`):rateCell(p.rate)}</td>`;
    s+=`<td class="fixed-col col-unit">${p.unitPrice?formatWon(p.unitPrice):p.type==="미이용"?(p.dates.size?"-":"0원"):"미확인"}</td>`;
@@ -472,7 +503,7 @@ function download(){
      종료시간:p.end,
      제공시간:p.duration==null?"":fmtDur(p.duration),
      실제18시초과분:p.lateMinutes||0,
-     시간구분:"요약 참고시간",
+     시간구분:p.timeReview?"제공시간 차감 확인 필요 (환산 참고시간)":"요약 참고시간",
      수가:p.rate,
      단가:p.unitPrice,
      횟수:p.dates.size,
@@ -556,4 +587,4 @@ function parseProvidedDuration(v){
 
 function duration(a,b){let n=mins(b)-mins(a);if(n<0)n+=1440;return n}function mins(t){const[h,m]=t.split(":").map(Number);return h*60+m}function clock(n){n=((n%1440)+1440)%1440;return`${String(Math.floor(n/60)).padStart(2,"0")}:${String(n%60).padStart(2,"0")}`}
 function weekday(d){const[y,m,dd]=d.split("-").map(Number);return["일","월","화","수","목","금","토"][new Date(y,m-1,dd).getDay()]}
-function cName(v){return txt(v).replace(/\([^)]*\)/g,"").replace(/^(수급자|수급자명|고객명|성명|대상자)\s*[:：]?/g,"").replace(/[^\p{L}\s]/gu,"").replace(/\s+/g,"").trim()}function validName(v){return /^[가-힣]{2,5}$/.test(v)&&!/수급자|서비스|급여|센터/.test(v)}function nName(v){return cName(v).toLowerCase()}function txt(v){return v==null?"":String(v).replace(/\u00a0/g," ").trim()}function unique(a,f){const s=new Set;return a.filter(x=>{const k=f(x);if(s.has(k))return false;s.add(k);return true})}function esc(v){return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")}
+function cName(v){return txt(v).replace(/\([^)]*\)/g,"").replace(/^(수급자|수급자명|고객명|성명|대상자)\s*[:：]?/g,"").replace(/[^\p{L}\s]/gu,"").replace(/\s+/g,"").trim()}function validName(v){return /^[가-힣]{2,5}[a-zA-Z]?$/.test(v)&&!/수급자|서비스|급여|센터/.test(v)}function nName(v){return cName(v).toLowerCase()}function txt(v){return v==null?"":String(v).replace(/\u00a0/g," ").trim()}function unique(a,f){const s=new Set;return a.filter(x=>{const k=f(x);if(s.has(k))return false;s.add(k);return true})}function esc(v){return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")}
