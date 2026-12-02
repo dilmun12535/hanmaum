@@ -208,6 +208,7 @@ function normalizeGrade(grade){
 function getUnitPrice(rateName, grade){
   if(rateName==="미이용") return 0;
   const g=normalizeGrade(grade);
+  if(rateName==="3시간 미만") return Math.round((RATE_TABLE_2026["3~6시간"]?.[g] || 0)*0.8/10)*10;
   return RATE_TABLE_2026[rateName]?.[g] || 0;
 }
 
