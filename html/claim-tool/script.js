@@ -298,7 +298,7 @@ function buildBillingPlan(rows){
    const daily=[...p.dates].map(date=>rowByDate.get(date));
    p.actualEstimatedAddition=p.type==="미이용"?0:daily.reduce((sum,r)=>sum+nightAddition(p.fullUnitPrice,r?.secondStart,r?.secondEnd,r?.actualDuration),0);
    p.summaryEstimatedAddition=p.type==="미이용"?0:nightAddition(p.fullUnitPrice,p.start,p.end,p.duration)*p.dates.size;
-   p.estimatedAddition=p.actualEstimatedAddition;
+   p.estimatedAddition=p.summaryEstimatedAddition;
    p.calculatedSubtotal=p.referenceSubtotal+p.estimatedAddition;
    p.amountDiff=p.secondFileSubtotal-p.calculatedSubtotal;
  });
@@ -389,7 +389,7 @@ function renderDetail(){
  E.amountStatus.textContent=billing.invalidUnusedCount?"미이용 적기통보 확인 필요":Math.abs(billing.monthlyAmountDiff)>=500?"500원 이상 · 산정 불일치":"500원 미만 · 추정 허용 범위";
  E.amountStatus.className=billing.amountOk&&!billing.invalidUnusedCount?"amount-ok":"amount-error";
  E.amountDiff.className=Math.abs(billing.monthlyAmountDiff)>=500?"amount-error":"";
- E.billingGuide.textContent=`동일 수가·등급을 요일과 관계없이 통합합니다. 실제 18시 이후 이용일은 별도 행으로 구분하며 야간가산은 실제 일별 기록으로 합산합니다. 대표시간은 실제 종료시간 평균과 차감 후 제공시간 평균으로 산출한 참고값입니다. 공단 입력용 확정시간이 아니며 원본 기록은 유지합니다. 미이용은 두 번째 파일에 있는 경우 별도 표시합니다. 차액 목표는 500원 미만이며 미확인 가산은 임의로 보정하지 않습니다.`;
+ E.billingGuide.textContent=`동일 수가·등급을 요일과 관계없이 통합합니다. 실제 18시 이후 이용일은 별도 행으로 구분하며 야간가산과 예상 총액은 표에 표시된 대표 시작·종료시간 및 횟수로 재계산합니다. 실제 일별 기록은 별도로 유지하며 공단 산정 결과와 차이가 있을 수 있습니다. 미이용은 두 번째 파일에 있는 경우 별도 표시합니다. 차액 목표는 500원 미만이며 미확인 가산은 임의로 보정하지 않습니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
