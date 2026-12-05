@@ -268,10 +268,13 @@ function buildBillingPlan(rows){
 
  // 미이용은 해당 계획 수가별로 묶어서 정상 단가의 50% 청구
  const unusedByRate=new Map();
- validUnused.forEach(r=>{
+ unused.forEach(r=>{
    const plannedDur=(r.firstStart&&r.firstEnd)?duration(r.firstStart,r.firstEnd):null;
-   const rateName=r.plannedRate||rate(plannedDur)||baseRate;
-   if(!rateName)return;
+   const g=normalizeGrade(r.grade)||grade;
+   const matchingRates=Object.keys(RATE_TABLE_2026).filter(k=>Math.round(getUnitPrice(k,g)/20)*10===r.totalAmount);
+   const planned=r.plannedRate||rate(plannedDur)||baseRate;
+   const rateName=matchingRates.includes(planned)?planned:matchingRates.length===1?matchingRates[0]:planned;
+   if(!rateName||(!validUnused.includes(r)&&!matchingRates.length))return;
    if(!unusedByRate.has(rateName))unusedByRate.set(rateName,[]);
    unusedByRate.get(rateName).push(r);
  });
@@ -314,40 +317,16 @@ function buildBillingPlan(rows){
  const units=[...new Set(parts.map(p=>p.unitPrice))];
  const uniform=parts.length===1&&!pendingUnused.length;
  for(let i=planRows.length-1;i>=0;i--)if(planRows[i].type==="미이용")planRows.splice(i,1);
- if(unused.length) planRows.push({type:"미이용",pending:pendingUnused.length>0,pendingDates,start:uniform?parts[0].start:"",end:uniform?parts[0].end:"",duration:uniform?parts[0].duration:null,rate:rates.length===1?rates[0]:rates.length?"복수 수가":"-",dates:new Set(unused.map(r=>r.date)),unitPrice:uniform?units[0]:0,referenceSubtotal:amount,secondFileSubtotal:original,actualEstimatedAddition:0,estimatedAddition:0,calculatedSubtotal:amount,amountDiff:original-amount});
+ if(unused.length) planRows.push({type:"미이용",pending:pendingUnused.length>0||invalidUnused.length>0,pendingDates:new Set([...pendingDates,...invalidUnused.map(r=>r.date)]),start:uniform?parts[0].start:"",end:uniform?parts[0].end:"",duration:uniform?parts[0].duration:null,rate:rates.length===1?rates[0]:rates.length?"복수 수가":"-",dates:new Set(unused.map(r=>r.date)),unitPrice:uniform?units[0]:0,referenceSubtotal:amount,secondFileSubtotal:original,actualEstimatedAddition:0,estimatedAddition:0,calculatedSubtotal:amount,amountDiff:original-amount});
  const secondFileMonthlyAmount=rows.reduce((sum,r)=>sum+((r.status==="출석"||r.status==="미이용")?(r.totalAmount||0):0),0);
- // 실제 야간 종료시간 범위의 1분 단위 대표시간 후보를 비교하여 원본 이하의 가장 가까운 합계를 우선한다.
- const adjustable=planRows.filter(p=>p.type==="야간 이용"&&p.records?.length&&p.fullUnitPrice);
- const fixed=planRows.filter(p=>!adjustable.includes(p)).reduce((n,p)=>n+p.calculatedSubtotal,0);
- let states=new Map([[0,{cost:0,choices:[]}]]);
- for(const p of adjustable){
-   const candidates=new Map();
-   const ends=p.records.map(r=>mins(r.secondEnd)).filter(n=>Number.isFinite(n)&&n>1080);
-   const low=Math.min(...ends), high=Math.max(...ends);
-   // 실제 야간 종료시간 범위 안에서 매 1분을 비교한다. 대표 제공분수는 유지한다.
-   for(let end=low;end<=high;end++){
-     const d=p.duration, start=end-d;
-     if(start<0||end>=1440||rate(d)!==p.rate)continue;
-     const a=nightAddition(p.fullUnitPrice,clock(start),clock(end),d)*p.dates.size;
-     const cost=Math.abs(end-mins(p.end));
-     const c={start:clock(start),end:clock(end),duration:d,a,cost};
-     if(!candidates.has(a)||candidates.get(a).cost>cost)candidates.set(a,c);
-   }
-   const original={start:p.start,end:p.end,duration:p.duration,a:p.estimatedAddition,cost:0};
-   candidates.set(original.a,original);
-   const next=new Map();
-   for(const [sum,state] of states)for(const c of candidates.values()){
-     const total=sum+p.referenceSubtotal+c.a,cost=state.cost+c.cost;
-     if(!next.has(total)||next.get(total).cost>cost)next.set(total,{cost,choices:[...state.choices,c]});
-   }
-   states=next;
+ // 대표시간은 실제 야간 종료시간의 평균으로 유지한다. 금액 대사를 위해 실제 기록을 변경하지 않는다.
+ // 예상 급여비용은 실제 일별 야간가산 합계로 별도 산정한다.
+ for(const p of planRows){
+   if(p.type!=="야간 이용")continue;
+   p.estimatedAddition=p.actualEstimatedAddition;
+   p.calculatedSubtotal=p.referenceSubtotal+p.estimatedAddition;
+   p.amountDiff=p.secondFileSubtotal-p.calculatedSubtotal;
  }
- const target=secondFileMonthlyAmount-fixed;
- const best=[...states.entries()].sort(([a,x],[b,y])=>Number(a>target)-Number(b>target)||Math.abs(target-a)-Math.abs(target-b)||x.cost-y.cost)[0];
- if(best)adjustable.forEach((p,i)=>{
-   const c=best[1].choices[i];
-   Object.assign(p,{start:c.start,end:c.end,duration:c.duration,summaryEstimatedAddition:c.a,estimatedAddition:c.a,calculatedSubtotal:p.referenceSubtotal+c.a,amountDiff:p.secondFileSubtotal-p.referenceSubtotal-c.a});
- });
  const monthlyAmount=planRows.reduce((sum,p)=>sum+p.calculatedSubtotal,0);
  const monthlyAmountDiff=secondFileMonthlyAmount-monthlyAmount;
  const hasLate=rows.some(r=>r.late);
@@ -421,7 +400,7 @@ function renderDetail(){
  E.amountStatus.textContent=billing.invalidUnusedCount?"미이용 적기통보 확인 필요":billing.monthlyAmountDiff<0?"원본 초과 · 한도 확인 필요":billing.monthlyAmountDiff>=500?"500원 이상 · 산정 불일치":"0~499원 · 추정 허용 범위";
  E.amountStatus.className=billing.amountOk&&!billing.invalidUnusedCount?"amount-ok":"amount-error";
  E.amountDiff.className=!billing.amountOk?"amount-error":"";
- E.billingGuide.textContent=`동일 수가·등급을 요일과 관계없이 통합합니다. 실제 18시 이후 이용일은 별도 행으로 구분하며 야간가산과 예상 총액은 표에 표시된 대표 시작·종료시간 및 횟수로 재계산합니다. 실제 일별 기록은 별도로 유지하며 공단 산정 결과와 차이가 있을 수 있습니다. 미이용은 두 번째 파일에 있는 경우 별도 표시합니다. 차액 목표는 0~499원이며 실제 야간 종료시간 범위에서 1분 단위로 비교하여 원본 이하의 가장 가까운 금액을 우선합니다. 대표시간은 참고용이며 실제 청구 기준 및 월 한도액을 확인해야 합니다.`;
+ E.billingGuide.textContent=`동일 수가·등급을 요일과 관계없이 통합합니다. 실제 18시 이후 이용일은 별도 행으로 구분하며 야간가산과 예상 총액은 실제 일별 기록으로 계산합니다. 대표시간은 평균 참고값입니다. 실제 일별 기록은 별도로 유지하며 공단 산정 결과와 차이가 있을 수 있습니다. 미이용은 두 번째 파일에 있는 경우 별도 표시합니다. 차액 목표는 0~499원이며 실제 일별 이용시간을 유지하며 차액을 임의 보정하지 않습니다. 대표시간은 참고용이며 실제 청구 기준 및 월 한도액을 확인해야 합니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
