@@ -319,14 +319,33 @@ function buildBillingPlan(rows){
  for(let i=planRows.length-1;i>=0;i--)if(planRows[i].type==="미이용")planRows.splice(i,1);
  if(unused.length) planRows.push({type:"미이용",pending:pendingUnused.length>0||invalidUnused.length>0,pendingDates:new Set([...pendingDates,...invalidUnused.map(r=>r.date)]),start:uniform?parts[0].start:"",end:uniform?parts[0].end:"",duration:uniform?parts[0].duration:null,rate:rates.length===1?rates[0]:rates.length?"복수 수가":"-",dates:new Set(unused.map(r=>r.date)),unitPrice:uniform?units[0]:0,referenceSubtotal:amount,secondFileSubtotal:original,actualEstimatedAddition:0,estimatedAddition:0,calculatedSubtotal:amount,amountDiff:original-amount});
  const secondFileMonthlyAmount=rows.reduce((sum,r)=>sum+((r.status==="출석"||r.status==="미이용")?(r.totalAmount||0):0),0);
- // 대표시간은 실제 야간 종료시간의 평균으로 유지한다. 금액 대사를 위해 실제 기록을 변경하지 않는다.
- // 예상 급여비용은 실제 일별 야간가산 합계로 별도 산정한다.
- for(const p of planRows){
-   if(p.type!=="야간 이용")continue;
-   p.estimatedAddition=p.actualEstimatedAddition;
-   p.calculatedSubtotal=p.referenceSubtotal+p.estimatedAddition;
-   p.amountDiff=p.secondFileSubtotal-p.calculatedSubtotal;
+ // 대표시간 기준 예상액: 실제 평균의 내림/올림 후보만 비교한다.
+ // 실제 일별 기록은 변경하지 않으며 대표시간은 청구 확정값이 아니다.
+ const nightRows=planRows.filter(p=>p.type==="야간 이용");
+ const fixed=planRows.filter(p=>p.type!=="야간 이용").reduce((n,p)=>n+p.calculatedSubtotal,0);
+ let states=[{sum:fixed,choices:[],distance:0}];
+ for(const p of nightRows){
+   const mean=p.records.reduce((n,r)=>n+mins(r.secondEnd),0)/p.records.length;
+   const candidates=[...new Set([Math.floor(mean),Math.ceil(mean)])].filter(e=>e>1080&&e-p.duration>=0).map(e=>{
+     const start=clock(e-p.duration),end=clock(e);
+     const addition=nightAddition(p.fullUnitPrice,start,end,p.duration)*p.dates.size;
+     return {start,end,addition,total:p.referenceSubtotal+addition,distance:Math.abs(e-mean)};
+   });
+   if(!candidates.length)candidates.push({start:p.start,end:p.end,addition:p.summaryEstimatedAddition,total:p.referenceSubtotal+p.summaryEstimatedAddition,distance:0});
+   const next=new Map();
+   for(const st of states)for(const c of candidates){
+     const v={sum:st.sum+c.total,choices:[...st.choices,c],distance:st.distance+c.distance};
+     if(!next.has(v.sum)||next.get(v.sum).distance>v.distance)next.set(v.sum,v);
+   }
+   states=[...next.values()];
  }
+ const rank=st=>{const d=secondFileMonthlyAmount-st.sum;return d>=0&&d<500?0:d>=0?1:2;};
+ states.sort((a,b)=>rank(a)-rank(b)||Math.abs(secondFileMonthlyAmount-a.sum)-Math.abs(secondFileMonthlyAmount-b.sum)||a.distance-b.distance);
+ nightRows.forEach((p,i)=>{
+   const c=states[0].choices[i];p.start=c.start;p.end=c.end;
+   p.summaryEstimatedAddition=c.addition;p.estimatedAddition=c.addition;
+   p.calculatedSubtotal=c.total;p.amountDiff=p.secondFileSubtotal-c.total;
+ });
  const monthlyAmount=planRows.reduce((sum,p)=>sum+p.calculatedSubtotal,0);
  const monthlyAmountDiff=secondFileMonthlyAmount-monthlyAmount;
  const hasLate=rows.some(r=>r.late);
@@ -400,7 +419,7 @@ function renderDetail(){
  E.amountStatus.textContent=billing.invalidUnusedCount?"미이용 적기통보 확인 필요":billing.monthlyAmountDiff<0?"원본 초과 · 한도 확인 필요":billing.monthlyAmountDiff>=500?"500원 이상 · 산정 불일치":"0~499원 · 추정 허용 범위";
  E.amountStatus.className=billing.amountOk&&!billing.invalidUnusedCount?"amount-ok":"amount-error";
  E.amountDiff.className=!billing.amountOk?"amount-error":"";
- E.billingGuide.textContent=`동일 수가·등급을 요일과 관계없이 통합합니다. 실제 18시 이후 이용일은 별도 행으로 구분하며 야간가산과 예상 총액은 실제 일별 기록으로 계산합니다. 대표시간은 평균 참고값입니다. 실제 일별 기록은 별도로 유지하며 공단 산정 결과와 차이가 있을 수 있습니다. 미이용은 두 번째 파일에 있는 경우 별도 표시합니다. 차액 목표는 0~499원이며 실제 일별 이용시간을 유지하며 차액을 임의 보정하지 않습니다. 대표시간은 참고용이며 실제 청구 기준 및 월 한도액을 확인해야 합니다.`;
+ E.billingGuide.textContent=`동일 수가·등급을 요일과 관계없이 통합합니다. 실제 18시 이후 이용일은 별도 행으로 구분하며 야간가산과 예상 총액은 표시된 대표시간과 횟수로 계산합니다. 대표시간은 실제 평균의 분 단위 내림·올림 후보 중 산정합니다. 실제 일별 기록은 별도로 유지하며 공단 산정 결과와 차이가 있을 수 있습니다. 미이용은 두 번째 파일에 있는 경우 별도 표시합니다. 차액 목표는 0~499원이며 실제 평균 후보에서 원본 이하의 가장 가까운 금액을 우선합니다. 불가능하면 실제 추정 차액을 표시합니다. 대표시간은 참고용이며 실제 청구 기준 및 월 한도액을 확인해야 합니다.`;
 
  // 공통 날짜 헤더
  let h='<tr>'+
