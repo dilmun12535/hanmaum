@@ -25,7 +25,7 @@
           <label for="loginId">이메일</label>
           <input
             type="email"
-            id="loginId"
+            id="loginId" name="username"
             placeholder="Firebase에 등록한 이메일을 입력해주세요"
             autocomplete="username"
           />
@@ -37,7 +37,7 @@
           <div class="password-wrap">
             <input
               type="password"
-              id="loginPassword"
+              id="loginPassword" name="password"
               placeholder="비밀번호를 입력해주세요"
               autocomplete="current-password"
             />
@@ -48,6 +48,9 @@
           </div>
         </div>
 
+        <div class="login-remember">
+          <label><input type="checkbox" id="rememberEmail" /> 아이디 저장</label>
+        </div>
         <p id="loginMessage" class="login-message"></p>
 
         <button type="submit" class="login-btn">로그인</button>

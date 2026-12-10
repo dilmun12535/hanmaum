@@ -13,6 +13,17 @@ const loginMessage = document.getElementById("loginMessage");
 const togglePassword = document.getElementById("togglePassword");
 const loginButton = loginForm?.querySelector('button[type="submit"]');
 
+const rememberEmail = document.getElementById("rememberEmail");
+const rememberKey = "hanmaum:rememberEmail:v1";
+try {
+  const saved = localStorage.getItem(rememberKey);
+  if (saved) { loginIdInput.value = saved; rememberEmail.checked = true; }
+} catch (_) {}
+rememberEmail.addEventListener("change", () => {
+  if (!rememberEmail.checked) { try { localStorage.removeItem(rememberKey); } catch (_) {} }
+});
+let submitting = false;
+
 if (togglePassword) {
   togglePassword.addEventListener("click", () => {
     const show = loginPasswordInput.type === "password";
@@ -36,7 +47,7 @@ function saveLoginUser(user) {
 }
 
 onAuthStateChanged(auth, (user) => {
-  if (user) {
+  if (user && !submitting) {
     saveLoginUser(user);
     window.location.replace("html/today-tasks.html");
   }
@@ -53,6 +64,7 @@ loginForm?.addEventListener("submit", async (event) => {
     return;
   }
 
+  submitting = true;
   loginButton.disabled = true;
   loginButton.textContent = "로그인 중...";
   showMessage("");
@@ -60,6 +72,10 @@ loginForm?.addEventListener("submit", async (event) => {
   try {
     await setPersistence(auth, browserLocalPersistence);
     const credential = await signInWithEmailAndPassword(auth, email, password);
+    try {
+      if (rememberEmail.checked) localStorage.setItem(rememberKey, email);
+      else localStorage.removeItem(rememberKey);
+    } catch (_) {}
     localStorage.setItem("hanmaum:lastUserActivity:v1", String(Date.now()));
     saveLoginUser(credential.user);
     window.location.replace("html/today-tasks.html");
@@ -67,6 +83,7 @@ loginForm?.addEventListener("submit", async (event) => {
     console.error("Firebase login error:", error);
     showMessage("이메일 또는 비밀번호가 맞지 않습니다.");
   } finally {
+    submitting = false;
     loginButton.disabled = false;
     loginButton.textContent = "로그인";
   }

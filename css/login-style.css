@@ -159,3 +159,7 @@ margin: 0;
 .password-toggle:hover {
 background: #dbeafe;
 }
+
+.login-remember { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin: 0 0 12px; font-size:14px; color:#334155; }
+.login-remember label { display:flex; align-items:center; gap:7px; cursor:pointer; }
+.login-remember input { width:16px; height:16px; accent-color:#1f3c88; margin:0; }
