@@ -1,0 +1,21 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>일일 업무보고 | 한마음</title><link rel="stylesheet" href="../css/common.css"><link rel="stylesheet" href="../css/dashboard.css"><link rel="stylesheet" href="../css/daily-report.css"></head><body>
+<div class="topbar">
+<div class="logo-area">
+<img alt="로고" class="logo-img" src="../images/logo.png"/>
+</div>
+<div class="topbar-right">
+<div class="icon-btn"><img alt="알림" src="../images/bell.png"/></div>
+<div class="icon-btn"><img alt="설정" src="../images/settings.png"/></div>
+<button class="logout-btn" onclick="hanmaumLogout()" type="button">로그아웃</button>
+<div class="user-area">
+<div class="user-badge">사회복지사</div>
+<p class="date-text" id="todayText"></p>
+</div>
+</div>
+</div>
+<div class="main-layout">
+<aside class="sidebar">
+<div class="menu-title">메뉴</div>
+<nav class="menu-list"><a class="menu-item" href="./today-tasks.html">오늘의 업무</a><details class="menu-group"><summary class="menu-parent">보관함</summary><div class="submenu"><a class="submenu-item" href="./care-plan-library.html">요양급여계획서</a><a class="submenu-item" href="./counsel-library.html">상담일지</a><a class="submenu-item" href="./attendance.html">출석 보관함</a><a class="submenu-item" href="./outing-library.html">외출 보관함</a></div></details><details class="menu-group"><summary class="menu-parent">요양기록지</summary><div class="submenu"><a class="submenu-item" href="./meal-check.html">식사 제공 확인</a><a class="submenu-item" href="./bath-check.html">목욕 제공 확인</a><a class="submenu-item" href="./toilet-check.html">화장실 제공 확인</a><a class="submenu-item" href="./meal-bath-check.html">정량/목욕의자</a></div></details><details class="menu-group"><summary class="menu-parent">물리치료 기록지</summary><div class="submenu"><a class="submenu-item" href="./therapy-check.html">물리치료 제공 확인</a></div></details><details class="menu-group"><summary class="menu-parent">간호 기록지</summary><div class="submenu"><a class="submenu-item" href="./nursing-vital-check.html">간호제공 확인</a><a class="submenu-item" href="./medication-check.html">투약 확인</a></div></details><a class="menu-item" href="./cognitive-check.html">인지활동 제공 확인</a><a class="menu-item" href="./fee-history.html">수가 변동표</a><a class="menu-item" href="./special-notes-check.html">특이사항 검증</a><a class="menu-item" href="./fee-time-notes-check.html">수가·시간 특이사항</a><a class="menu-item" href="./timely-notice.html">적기통보</a><a class="menu-item" href="./claim.html">청구</a><details class="menu-group"><summary class="menu-parent">사회복지사 업무</summary><div class="submenu"><a class="submenu-item" href="./needs-assessment.html">욕구사정 판단근거 작성</a><a class="submenu-item" href="./benefit-opinion.html">급여 변경 종합의견 작성</a></div></details><a class="menu-item active" href="./daily-report.html">일일 업무보고</a></nav>
+</aside>
+<main class="content-area"><div class="dr"><header><h1>일일 업무보고</h1><p>층별 보고사항을 등록하고 확인합니다.</p></header><div id="status" role="status">로그인 확인 중...</div><section id="app" hidden><div class="dr-toolbar"><button id="write">보고 작성</button><button id="history">내 보고 이력</button><button id="admin" hidden>관리자 통합 현황</button><label>보고 일자 <input type="date" id="date"></label></div><section id="editor" class="dr-card"><h2>보고 작성</h2><p id="author"></p><label>담당 층 <select id="floor"><option>7층</option><option>10층</option></select></label><form id="form"><div id="fields"></div><button type="submit" id="save">보고 등록 / 수정</button></form></section><section id="results" hidden><div class="dr-toolbar"><h2 id="resultTitle"></h2><button id="copy" hidden>전체 보고 복사</button><button id="csv" hidden>CSV 다운로드</button></div><div id="cards"></div></section></section></div></main></div><script type="module" src="../js/firebase-auth-guard.js"></script><script src="../js/main.js"></script><script type="module" src="../js/daily-report.js"></script></body></html>
