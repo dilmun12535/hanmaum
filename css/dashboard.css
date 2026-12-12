@@ -69,16 +69,17 @@
   width: 100%;
 }
 
-/* 왼쪽 메뉴 고정 */
+/* 왼쪽 메뉴: 페이지와 함께 자연스럽게 확장 */
 .sidebar {
   width: 240px;
   min-width: 240px;
   max-width: 240px;
   flex: 0 0 240px;
   flex-shrink: 0;
-  height: calc(100vh - 86px);
-  overflow-y: auto;
-  overflow-x: hidden;
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  align-self: stretch;
   background-color: #ffffff;
   border-right: 1px solid #e5e7eb;
   padding: 24px 16px;
