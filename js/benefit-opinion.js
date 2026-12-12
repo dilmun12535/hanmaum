@@ -108,25 +108,25 @@ function goalRender(){const d=current();if(!d)return;$('goalStatus').textContent
 $('copyAllGoals').onclick=()=>{const rows=goalGroups(current()).filter(g=>g.text).map(g=>[g.code,g.names.join(' · ')].filter(Boolean).join(' | ')+'\n'+g.text);if(!rows.length)return alert('등록된 세부 목표가 없습니다.');copyGoal(rows.join('\n\n'));};
 window.benefitGoalsChanged=x=>{goalDefaults=x||{};goalLoaded=true;goalError='';goalRender();};window.benefitGoalsError=x=>{goalError=x;goalRender();};
 function getRows(wb){
- const results=[];const clean=v=>String(v??'').normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff:：()（）]/g,'');
+ const results=[];
+ const clean=v=>String(v??'').normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff:：()（）]/g,'');
  const names=new Map(all().map(c=>[norm(c.name),c]));
  const need=v=>/^(?:장기요양(?:급여)?)?(?:필요내용|세부급여내용|급여제공항목|급여항목|서비스항목)(?:명)?$/.test(v);
+ function split(v){let depth=0,part='',out=[];for(const ch of String(v??'').normalize('NFKC')){if(ch==='('||ch==='[')depth++;if(ch===')'||ch===']')depth=Math.max(0,depth-1);if(!depth&&/[,，、;\n]/.test(ch)){if(part.trim())out.push(part.trim());part='';}else part+=ch;}if(part.trim())out.push(part.trim());return out;}
  for(const sheet of wb.SheetNames){
-  const rows=XLSX.utils.sheet_to_json(wb.Sheets[sheet],{header:1,defval:'',raw:false,blankrows:true});
-  let col=-1,detail=-1,freq=-1,min=-1,active=false;
+  const ws=wb.Sheets[sheet], range=XLSX.utils.decode_range(ws['!ref']||'A1');
+  const rows=XLSX.utils.sheet_to_json(ws,{header:1,range:{s:{r:0,c:0},e:range.e},defval:'',raw:false,blankrows:true});
+  let col=-1,end=-1,detail=-1,freq=-1,min=-1,active=false;
   for(let i=0;i<rows.length;i++){
-   const r=rows[i],h=r.map(clean), ix=h.findIndex(need);
-   if(ix>=0){col=ix;detail=h.findIndex(v=>/^(?:장기요양)?세부(?:급여)?제공내용$/.test(v));freq=h.findIndex(v=>/^(?:제공)?횟수/.test(v));min=h.findIndex(v=>/^(?:제공)?시간/.test(v));active=true;continue;}
-   if(h.some(v=>/^(?:[⑤⑥⑦5-7])?(?:종합의견|총괄확인자|작성자서명|수급자확인)$/.test(v))){active=false;continue;}
+   const r=rows[i],h=r.map(clean),ix=h.findIndex(need);
+   if(ix>=0){col=ix;const merge=(ws['!merges']||[]).find(m=>m.s.r<=i&&m.e.r>=i&&m.s.c<=ix&&m.e.c>=ix);end=merge?.e.c??ix;detail=h.findIndex(v=>/^(?:장기요양)?세부(?:급여)?제공내용$/.test(v));freq=h.findIndex(v=>/^(?:제공)?횟수/.test(v));min=h.findIndex(v=>/^(?:제공)?시간/.test(v));active=true;continue;}
+   if(h.some(v=>/^(?:[⑤⑥⑦5-7])?(?:종합의견|총괄확인자|작성자서명|수급자확인|수급자희망급여|유의사항|장기요양이용계획및비용|급여종류)$/.test(v))){active=false;continue;}
    if(!active)continue;
-   const name=String(r[col]??'').trim();if(!name)continue;
-   const found=names.get(norm(name));
-   results.push({name:found?.name||name,detail:detail>=0?String(r[detail]??'').trim():'',frequency:freq>=0?String(r[freq]??'').trim():'',minutes:min>=0?String(r[min]??'').trim():''});
+   for(const cell of r.slice(col,end+1))for(const name of split(cell)){
+    const found=names.get(norm(name));results.push({name:found?.name||name,detail:detail>=0?String(r[detail]??'').trim():'',frequency:freq>=0?String(r[freq]??'').trim():'',minutes:min>=0?String(r[min]??'').trim():''});
+   }
   }
  }
- if(results.length)return results;
- // Headerless exports: infer only a column containing multiple exact catalog names.
- for(const sheet of wb.SheetNames){const rows=XLSX.utils.sheet_to_json(wb.Sheets[sheet],{header:1,defval:'',raw:false});const hits=new Map();for(const r of rows)r.forEach((v,j)=>{const c=names.get(norm(v));if(c){if(!hits.has(j))hits.set(j,new Set());hits.get(j).add(c.name);}});const ranked=[...hits].sort((a,b)=>b[1].size-a[1].size);if(!ranked.length||ranked[0][1].size<2||ranked[0][1].size===ranked[1]?.[1].size)continue;const j=ranked[0][0];for(const r of rows){const c=names.get(norm(r[j]));if(c)results.push({name:c.name,detail:c.detail||'',frequency:'',minutes:''});}}
  return results;
 }
 function mappingMatches(){const d=current(),provided=planSorted(d.provided).map(x=>x.name),add=provided.filter(k=>!d.recommended.some(r=>norm(r)===norm(k))),remove=d.recommended.filter(k=>!provided.some(p=>norm(p)===norm(k))),usedA=new Set(),usedR=new Set(),matches=[];for(const m of mappings){if(m.kind!=='replace')continue;const a=add.find(x=>norm(x)===norm(m.target)),r=remove.find(x=>norm(x)===norm(m.source));if(a&&r&&!usedA.has(a)&&!usedR.has(r)){matches.push({...m,source:r,target:a});usedA.add(a);usedR.add(r)}}return {matches,add:add.filter(x=>!usedA.has(x)),remove:remove.filter(x=>!usedR.has(x))}}
