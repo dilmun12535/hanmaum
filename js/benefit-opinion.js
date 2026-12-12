@@ -145,7 +145,7 @@ function diseaseRender(){const d=current();if(!d)return;const rows=diseaseRows()
 function fill(s,name,target,reason){const d=current();let i=0;return String(s).replace(/[^\S\r\n]+/g," ").replace(/(\(\s*\)|\{질환명?\}|\[\])(?:\s*(?:으로|로)?\s*인해)?/g,(whole,token)=>{const v=slotValue(d,name,i++);if(!v)return '[질환 입력 필요]'+(whole.endsWith('인해')?'로 인해':'');if(whole.endsWith('인해')||token==='[]'){const c=v.charCodeAt(v.length-1)-0xac00;return v+(c>=0&&c<=11171&&c%28!==0&&c%28!==8?'으로 인해':'로 인해')+(token==='[]'?' ':'');}return v;}).replaceAll('{급여명}',name).replaceAll('{공단급여}',name).replaceAll('{센터급여}',target||name).replaceAll('{대체급여}',target||'').replaceAll('{사유}',reason||'');}
 const feeFields=['feeAgencyCount','feeAgencyRate','feeWeekCount','feeWeekRate','feeSaturday','feeSatRate'];
 const feeRates=['3시간 미만','3시간 이상 6시간 미만','6시간 이상 8시간 미만','8시간 이상 10시간 미만','10시간 이상 13시간 미만'];
-function feeSentence(f={}){if(!f.feeAgencyCount||!f.feeAgencyRate||!f.feeWeekCount||!f.feeWeekRate||(f.feeSaturday&&!f.feeSatRate))return '';const rate=f.feeAgencyRate;return `* 개인별장기요양이용계획서에는 주 ${f.feeAgencyCount}회 ${rate}${rate.endsWith('미만')?'으로':'로'} 명시되어있으나 수급자 및 보호자 욕구 반영하여 주야간보호 주 ${f.feeWeekCount}회 ${f.feeWeekRate} 수가${f.feeSaturday?', 주 1회 '+f.feeSatRate+' 수가':''}를 적용하여 이용하도록 함.`;}
+function feeSentence(f={}){if(!f.feeAgencyCount||!f.feeAgencyRate||!f.feeWeekCount||!f.feeWeekRate||(f.feeSaturday&&!f.feeSatRate))return '';const rate=f.feeAgencyRate;const sameCount=Number(f.feeAgencyCount)===Number(f.feeWeekCount)+(f.feeSaturday?1:0);const sameRate=rate===f.feeWeekRate&&(!f.feeSaturday||rate===f.feeSatRate);if(sameCount&&sameRate)return `- 개인별장기요양이용계획서에 명시된 주 ${f.feeAgencyCount}회 ${rate} 수가를 동일하게 적용하여 이용하도록 함.`;return `* 개인별장기요양이용계획서에는 주 ${f.feeAgencyCount}회 ${rate}${rate.endsWith('미만')?'으로':'로'} 명시되어있으나 수급자 및 보호자 욕구 반영하여 주야간보호 주 ${f.feeWeekCount}회 ${f.feeWeekRate} 수가${f.feeSaturday?', 주 1회 '+f.feeSatRate+' 수가':''}를 적용하여 이용하도록 함.`;}
 function feeRender(){const f=current().fee||{};for(const id of feeFields){const el=$(id);if(id==='feeSaturday')el.checked=!!f[id];else el.value=f[id]||'';} $('feeSaturdayRow').hidden=!f.feeSaturday;$('feePreview').textContent=feeSentence(f)||'공단 권장 수가와 센터 이용 수가를 선택하면 문구가 표시됩니다.';}
 for(const id of feeFields){const el=$(id);if(id!=='feeSaturday'){const values=id.endsWith('Count')?Array.from({length:6},(_,i)=>String(i+1)):feeRates;el.innerHTML='<option value="">선택</option>'+values.map(v=>`<option value="${v}">${id.endsWith('Count')?'주 '+v+'회':v}</option>`).join('');}el.onchange=()=>{const f=current().fee??={};f[id]=id==='feeSaturday'?el.checked:el.value;if(id==='feeWeekCount'&&f.feeWeekCount==='6')f.feeSaturday=false;if(id==='feeSaturday'&&f.feeSaturday&&f.feeWeekCount==='6')f.feeWeekCount='5';feeRender();scheduleSave();};}
 function generate(){
@@ -156,8 +156,8 @@ function generate(){
  for(const [kind,arr] of [['add',add],['remove',remove]])for(const name of arr)groups[kind].push(fill(templateFor(name,kind)||name+' — 문구 등록 필요',name,'',''));
  const sections=[['replace','- 대체한 급여'],['add','- 추가한 급여'],['remove','- 제외한 급여']]
   .filter(([key])=>groups[key].length).map(([key,title])=>title+'\n'+groups[key].join('\n'));
- d.opinion=sections.length?'개인별장기요양이용계획서와 다른 내용\n'+sections.join('\n\n'):'개인별장기요양이용계획서와 비교한 결과, 선택한 급여 항목의 추가·대체·제외 사항이 없음.';
- if(fee)d.opinion=(sections.length?d.opinion:'개인별장기요양이용계획서와 다른 내용')+'\n\n'+fee;
+ d.opinion=sections.length?'*개인별장기요양이용계획서와 다른 내용*\n\n'+sections.join('\n\n'):'개인별장기요양이용계획서와 비교한 결과, 선택한 급여 항목의 추가·대체·제외 사항이 없음.';
+ if(fee)d.opinion=(sections.length?d.opinion:'*개인별장기요양이용계획서와 다른 내용*')+'\n\n'+fee;
  $('opinion').value=d.opinion;scheduleSave();
  if(d.opinion.includes('[질환 입력 필요]'))alert('질환이 필요한 문구가 있습니다. 5단계 질환 입력칸을 확인하세요.');
 }
