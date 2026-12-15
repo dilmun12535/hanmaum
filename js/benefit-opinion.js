@@ -22,20 +22,87 @@ function loadLocalDrafts(){
 function options(){const d=current();if(!d)return;const sel=$('draftPicker');sel.innerHTML=Object.entries(drafts).map(([id,v])=>`<option value="${esc(id)}" ${id===draftId?'selected':''}>${esc(v.title||'새 계획서')}</option>`).join('');$('draftTitle').value=d.title||'';}
 function stepRender(){if(step===4)diseaseRender();if(step===5)goalRender();if(step===6)diffRender();document.querySelectorAll('[data-panel]').forEach(el=>el.hidden=Number(el.dataset.panel)!==step);document.querySelectorAll('[data-step]').forEach(b=>{b.classList.toggle('active',Number(b.dataset.step)===step);b.setAttribute('aria-current',Number(b.dataset.step)===step?'step':'false')});$('prevStep').disabled=step===0;$('nextStep').textContent=step===6?'작성 완료':'다음 단계 →';$('stepIndicator').textContent=(step+1)+' / 7';}
 function render(){const d=current();if(!d)return;options();basicRender();stepRender();leftRender();rightRender();frequencyRender();goalRender();diffRender();feeRender();$('opinion').value=d.opinion||'';$('fileStatus').textContent=d.recommendedFileName?`${d.recommendedFileName} · 권장 급여 ${d.recommended.length}개 (현재 선택)`:'업로드된 파일이 없습니다.';}
-function groupList(items){const groups=new Map();items.forEach(c=>{const g=c.group||'기타';if(!groups.has(g))groups.set(g,[]);groups.get(g).push(c)});return [...groups].map(([g,rows])=>`<section class="benefit-group"><h3>${esc(g)} <small>${rows.length}개</small></h3>${rows.map(c=>`<label class="benefit-row"><input type="checkbox" data-left="${esc(c.name)}" ${current().recommended.some(n=>norm(n)===norm(c.name))?'checked':''}><span><b>${esc(c.originalName||c.name)}</b><small>${esc(c.detail||'')}</small></span></label>`).join('')}</section>`).join('')}
+// 개인별장기요양이용계획서 인쇄본의 '장기요양필요영역' 순서.
+// 엑셀 원본에 없는 방문요양/방문목욕 급여도 영역 안의 제자리에서 표시한다.
+const PAPER_AREA_ORDER=[
+ '신체활동지원','인지활동지원','정서지원','일상생활지원·환경관리',
+ '개인활동지원','지역자원연계','전문목욕','건강관리',
+ '간호처치','기능회복훈련','응급지원','생활 및 환경관리','기타'
+];
+const paperCatalogIndex=new Map(catalog.map((c,i)=>[norm(c.name),i]));
+const paperCatalogByName=new Map(catalog.map(c=>[norm(c.name),c]));
+const PAPER_GROUPS={
+ '신체활동지원':new Set([
+  '옷갈아입기','세면하기','양치하기','몸씻기','머리감기','몸단장','손발톱 정리',
+  '피부청결유지화장 등 외모관리','머리단장','식사하기','체위변경','일어나 앉기',
+  '옮겨 앉기','이동','화장실 이용하기','약복용','관절움직임(신체)'
+ ]),
+ '인지활동지원':new Set(['인지기능','방문요양 · 인지활동지원']),
+ '정서지원':new Set(['행동변화','의사소통, 정서']),
+ '일상생활지원·환경관리':new Set(['방문요양 · 가사 및 일상생활지원']),
+ '개인활동지원':new Set(['외출','병원동행','산책','방문요양 · 개인활동지원']),
+ '지역자원연계':new Set(['지역자원연계']),
+ '전문목욕':new Set(['방문목욕 · 목욕지원']),
+ '건강관리':new Set(['투약관리','관절제한','기초건강관리','교육 상담','감염간호','의사진료 및 보조','치매간호','의료기관 의뢰']),
+ '간호처치':new Set(['호흡기간호','욕창간호','경관영양','통증간호','배설간호(배뇨)','배설간호(배변)','투석간호','당뇨발간호','구강간호']),
+ '기능회복훈련':new Set(['신체 인지기능 향상 프로그램','신체기능의 훈련','기본동작 훈련',
+  '일상생활동작 훈련','인지기능프로그램','여가 · 정서 프로그램','사회적응훈련',
+  '가족대상 프로그램','물리치료','작업치료']),
+ '응급지원':new Set(['응급서비스']),
+ '생활 및 환경관리':new Set(['송영서비스','침구정리','환경정리','물품관리','세탁물 관리'])
+};
+function paperArea(item){
+ const matched=paperCatalogByName.get(norm(item.name))||paperCatalogByName.get(norm(item.originalName));
+ const catalogGroup=matched?.group||item.group||'';
+ // 이름을 통해 매칭한 영역을 우선 적용: 엑셀은 종종 상위 영역만 제공한다.
+ for(const [area,groups] of Object.entries(PAPER_GROUPS))if(groups.has(catalogGroup))return area;
+ const area=norm(item.group);
+ // 원본에만 있는 급여도 인쇄본의 큰 영역으로 분류한다.
+ if(area.includes('일상생활지원')||area.includes('가사및일상생활'))return '일상생활지원·환경관리';
+ if(area.includes('생활및환경관리')||area==='생활환경관리')return '생활 및 환경관리';
+ if(area.includes('인지활동지원'))return '인지활동지원';
+ if(area.includes('신체활동지원')||area.includes('개인위생관리'))return '신체활동지원';
+ if(area.includes('정서지원')||area==='정서관리')return '정서지원';
+ if(area.includes('개인활동지원')||area==='개인활동수행')return '개인활동지원';
+ if(area.includes('지역자원')||area.includes('사회적도움'))return '지역자원연계';
+ if(area.includes('전문목욕')||area.includes('목욕지원'))return '전문목욕';
+ if(area.includes('건강관리'))return '건강관리';
+ if(area.includes('간호처치'))return '간호처치';
+ if(area.includes('기능회복훈련'))return '기능회복훈련';
+ if(area.includes('응급지원'))return '응급지원';
+ return '기타';
+}
+function paperSorted(items){
+ return items.map((item,i)=>({item,i,area:paperArea(item)})).sort((a,b)=>{
+  const sec=PAPER_AREA_ORDER.indexOf(a.area)-PAPER_AREA_ORDER.indexOf(b.area);
+  if(sec)return sec;
+  const ia=paperCatalogIndex.get(norm(a.item.name));
+  const ib=paperCatalogIndex.get(norm(b.item.name));
+  if(ia!==undefined&&ib!==undefined&&ia!==ib)return ia-ib;
+  // 새 원본에만 있는 급여의 상대 순서는 원본 그대로 유지.
+  return a.i-b.i;
+ }).map(x=>({...x.item,paperArea:x.area}));
+}
+function groupList(items){
+ const groups=new Map();
+ for(const c of paperSorted(items)){
+  if(!groups.has(c.paperArea))groups.set(c.paperArea,[]);
+  groups.get(c.paperArea).push(c);
+ }
+ return [...groups].map(([area,rows])=>`<section class="benefit-group" data-paper-area="${esc(area)}"><h3>${esc(area)} <small>${rows.length}개</small></h3>${rows.map(c=>`<label class="benefit-row"><input type="checkbox" data-left="${esc(c.name)}" ${current().recommended.some(n=>norm(n)===norm(c.name))?'checked':''}><span><b>${esc(c.originalName||c.name)}</b><small>${esc(c.detail||c.purpose||'')}</small></span></label>`).join('')}</section>`).join('');
+}
 function sourceSortedSelected(d,items){const ix=new Map((d.importedRows||[]).map((r,i)=>[norm(r.name),i]));return [...new Set(items)].sort((a,b)=>(ix.get(norm(a))??Number.MAX_SAFE_INTEGER)-(ix.get(norm(b))??Number.MAX_SAFE_INTEGER));}
 function leftRender(){
  const d=current(),q=norm($('leftSearch').value),origin=d.importedRows||[],indexed=new Set(origin.map(c=>norm(c.name)));
  let items;
  if(origin.length){
-  // 엑셀에 없는 방문요양/방문목욕 급여도 수동으로 체크할 수 있도록 노출한다.
-  // 원본을 임의로 변경하거나 추가 급여를 자동 선택하지 않는다.
   const extras=(d.recommended||[]).filter(n=>!indexed.has(norm(n))).map(n=>{
    const c=all().find(v=>norm(v.name)===norm(n));
-   return {name:n,originalName:n,group:c?.sourceType?c.group+' (직접 선택)':'직접 추가한 권장 급여',detail:c?.detail||''};
+   return {name:n,originalName:n,group:c?.group||'직접 추가',detail:c?.detail||''};
   });
   const visible=new Set([...origin,...extras].map(x=>norm(x.name)));
-  const additional=all().filter(c=>c.sourceType&&!visible.has(norm(c.name))).map(c=>({...c,group:c.group+' (직접 선택)'}));
+  const additional=all().filter(c=>c.sourceType&&!visible.has(norm(c.name)));
+  // 엑셀 원본/별도 체크 항목을 하나의 인쇄본 영역 순서로 합쳐서 표시한다.
   items=[...origin,...extras,...additional];
   if(q){
    const shown=new Set(items.map(c=>norm(c.name)));
@@ -43,7 +110,7 @@ function leftRender(){
   }
  }else items=all();
  items=items.filter(c=>norm((c.originalName||c.name)+' '+c.name+' '+c.group+' '+(c.detail||'')).includes(q));
- $('leftItems').innerHTML=(origin.length&&!q?`<p class="file-status">엑셀 원본 급여 ${origin.length}개를 원본 순서대로 표시합니다. 아래 방문요양·방문목욕 추가급여는 <strong>엑셀에 없는 경우 선택되지 않은 상태</strong>로 표시되며, 실제 공단 권장 항목인 경우에만 체크하세요.</p>`:'')+(groupList(items)||'<p class="empty">검색 결과가 없습니다.</p>');
+ $('leftItems').innerHTML=(origin.length&&!q?`<p class="file-status">엑셀 급여명과 체크 상태는 유지하고 <strong>인쇄본 영역 순서대로 정렬</strong>했습니다. 엑셀에 없는 방문요양·방문목욕 급여는 같은 영역에 체크되지 않은 상태로 표시됩니다. 실제 공단 권장 급여만 체크하세요.</p>`:'')+(groupList(items)||'<p class="empty">검색 결과가 없습니다.</p>');
  $('leftItems').querySelectorAll('[data-left]').forEach(x=>x.onchange=()=>{
   const d=current(),name=x.dataset.left;
   d.recommended=x.checked?sourceSortedSelected(d,[...d.recommended,name]):d.recommended.filter(v=>norm(v)!==norm(name));
@@ -55,7 +122,20 @@ let autoRules=window.BENEFIT_AUTO_RULES;
 window.benefitAutoRulesChanged=v=>{autoRules=window.mergeBenefitRules(v);};
 function basicRender(){const d=current(),v=d.basic||(d.basic={grade:'',dent:'미착용',food:'일반식',meal:'2',med:'0',checks:[]});const select=(key,label,items)=>`<label style="display:grid;gap:6px">${label}<select data-basic="${key}">${items.map(x=>`<option ${v[key]===x?'selected':''} value="${esc(x)}">${esc(x||'선택하세요')}</option>`).join('')}</select></label>`; $('basicFields').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;padding:18px;background:#f8fafc;border:1px solid #dbe4ef;border-radius:12px">${select('grade','장기요양등급',['','인지지원등급','5등급','4등급','3등급','2등급','1등급'])}${select('dent','틀니',['미착용','완전틀니','부분틀니'])}${select('food','식사형태',['일반식','다진식','죽식'])}${select('meal','식사횟수 (일)',['1','2','3'])}${select('med','복약횟수 (일)',['0','1','2','3','4'])}<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:18px">${['지팡이','워커','휠체어','기저귀','요실금','변비','목욕','보청기'].map(x=>`<label style="display:flex;align-items:center;gap:6px"><input style="width:auto" type="checkbox" data-condition="${x}" ${v.checks.includes(x)?'checked':''}>${x}</label>`).join('')}</div></div>`; $('basicFields').querySelectorAll('[data-basic]').forEach(x=>x.onchange=()=>{v[x.dataset.basic]=x.value;scheduleSave()});$('basicFields').querySelectorAll('[data-condition]').forEach(x=>x.onchange=()=>{v.checks=x.checked?[...new Set([...v.checks,x.dataset.condition])]:v.checks.filter(y=>y!==x.dataset.condition);scheduleSave()});}
 function insertBenefit(d,item){const g=item.group;if(['옷갈아입기','세면하기','양치하기'].includes(g)&&item.name!=='틀니관리')d.provided=d.provided.filter(x=>{const group=x.group||catalog.find(c=>c.name===x.name)?.group;return group!==g||x.name==='틀니관리'});if(!d.provided.some(x=>norm(x.name)===norm(item.name)))d.provided.push(item);}
-function applyAuto(){const d=current(),v=d.basic;if(!v.grade){$('autoStatus').textContent='등급을 선택하세요.';return false;}if(d.provided.length&&!confirm('현재 센터 이용 급여를 자동 추천으로 교체할까요?'))return false;const keys=['공통',v.grade,...v.checks,v.dent,v.food,...(!v.checks.some(x=>['지팡이','워커','휠체어'].includes(x))?['보조기구 없음']:[]),...(Number(v.med)>0?['복약']:[])];let names=[...new Set(keys.flatMap(k=>autoRules[k]||[]))];if(v.dent==='부분틀니'&&(autoRules[v.grade]||[]).some(n=>['양치질 지시 및 지켜보기','양치질 도움','전적인 도움받아 양치질하기'].includes(n)))names=names.filter(n=>n!=='양치도구 준비');if(v.dent==='완전틀니')names=names.filter(n=>!['양치도구 준비','양치질 지시 및 지켜보기','양치질 도움','전적인 도움받아 양치질하기'].includes(n));d.provided=[];for(const name of names)insertBenefit(d,{...catalog.find(c=>c.name===name),name});d.fileName='';d.autoApplied=true;d.quickCounts={...d.quickCounts,'식사하기':v.meal,'약복용':v.med};step=1;render();scheduleSave();return true;}
+function applyAuto(){const d=current(),v=d.basic;if(!v.grade){$('autoStatus').textContent='등급을 선택하세요.';return false;}if(d.provided.length&&!confirm('현재 센터 이용 급여를 자동 추천으로 교체할까요?'))return false;const keys=['공통',v.grade,...v.checks,v.dent,v.food,...(!v.checks.some(x=>['지팡이','워커','휠체어'].includes(x))?['보조기구 없음']:[]),...(Number(v.med)>0?['복약']:[])];let names=[...new Set(keys.flatMap(k=>autoRules[k]||[]))];// 틀니를 착용하는 경우, 등급과 관계없이 양치 급여는 '양치도구 준비'로 통일한다.
+// 틀니관리는 기존 틀니 선택 규칙대로 별도 유지하며, 다른 위생 영역은 변경하지 않는다.
+if(v.dent==='부분틀니'||v.dent==='완전틀니'){
+ const oralLevels=new Set(['양치도구 준비','양치질 지시 및 지켜보기','양치질 도움','전적인 도움받아 양치질하기'].map(norm));
+ let oralReplaced=false;
+ names=names.map(n=>{
+  if(!oralLevels.has(norm(n)))return n;
+  if(oralReplaced)return null;
+  oralReplaced=true;
+  return '양치도구 준비';
+ }).filter(Boolean);
+ if(!oralReplaced)names.push('양치도구 준비');
+ names=[...new Set(names)];
+}d.provided=[];for(const name of names)insertBenefit(d,{...catalog.find(c=>c.name===name),name});d.fileName='';d.autoApplied=true;d.quickCounts={...d.quickCounts,'식사하기':v.meal,'약복용':v.med};step=1;render();scheduleSave();return true;}
 $('applyAuto').onclick=applyAuto;
 function planRank(x){const i=catalog.findIndex(c=>norm(c.name)===norm(x.name));return i<0?Number.MAX_SAFE_INTEGER:i;}
 function planSorted(items){return [...items].sort((a,b)=>planRank(a)-planRank(b));}
