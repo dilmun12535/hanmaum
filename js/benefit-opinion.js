@@ -24,12 +24,33 @@ function stepRender(){if(step===4)diseaseRender();if(step===5)goalRender();if(st
 function render(){const d=current();if(!d)return;options();basicRender();stepRender();leftRender();rightRender();frequencyRender();goalRender();diffRender();feeRender();$('opinion').value=d.opinion||'';$('fileStatus').textContent=d.recommendedFileName?`${d.recommendedFileName} · 권장 급여 ${d.recommended.length}개 (현재 선택)`:'업로드된 파일이 없습니다.';}
 function groupList(items){const groups=new Map();items.forEach(c=>{const g=c.group||'기타';if(!groups.has(g))groups.set(g,[]);groups.get(g).push(c)});return [...groups].map(([g,rows])=>`<section class="benefit-group"><h3>${esc(g)} <small>${rows.length}개</small></h3>${rows.map(c=>`<label class="benefit-row"><input type="checkbox" data-left="${esc(c.name)}" ${current().recommended.some(n=>norm(n)===norm(c.name))?'checked':''}><span><b>${esc(c.originalName||c.name)}</b><small>${esc(c.detail||'')}</small></span></label>`).join('')}</section>`).join('')}
 function sourceSortedSelected(d,items){const ix=new Map((d.importedRows||[]).map((r,i)=>[norm(r.name),i]));return [...new Set(items)].sort((a,b)=>(ix.get(norm(a))??Number.MAX_SAFE_INTEGER)-(ix.get(norm(b))??Number.MAX_SAFE_INTEGER));}
-function leftRender(){const d=current(),q=norm($('leftSearch').value),origin=(d.importedRows||[]),indexed=new Set(origin.map(c=>norm(c.name)));let items;
- if(origin.length){const extras=(d.recommended||[]).filter(n=>!indexed.has(norm(n))).map(n=>{const c=all().find(v=>norm(v.name)===norm(n));return {name:n,originalName:n,group:'직접 추가한 권장 급여',detail:c?.detail||''};});items=[...origin,...extras];if(q)items.push(...all().filter(c=>!indexed.has(norm(c.name))&&!extras.some(x=>norm(x.name)===norm(c.name))));}
- else items=all();
+function leftRender(){
+ const d=current(),q=norm($('leftSearch').value),origin=d.importedRows||[],indexed=new Set(origin.map(c=>norm(c.name)));
+ let items;
+ if(origin.length){
+  // 엑셀에 없는 방문요양/방문목욕 급여도 수동으로 체크할 수 있도록 노출한다.
+  // 원본을 임의로 변경하거나 추가 급여를 자동 선택하지 않는다.
+  const extras=(d.recommended||[]).filter(n=>!indexed.has(norm(n))).map(n=>{
+   const c=all().find(v=>norm(v.name)===norm(n));
+   return {name:n,originalName:n,group:c?.sourceType?c.group+' (직접 선택)':'직접 추가한 권장 급여',detail:c?.detail||''};
+  });
+  const visible=new Set([...origin,...extras].map(x=>norm(x.name)));
+  const additional=all().filter(c=>c.sourceType&&!visible.has(norm(c.name))).map(c=>({...c,group:c.group+' (직접 선택)'}));
+  items=[...origin,...extras,...additional];
+  if(q){
+   const shown=new Set(items.map(c=>norm(c.name)));
+   items.push(...all().filter(c=>!shown.has(norm(c.name))));
+  }
+ }else items=all();
  items=items.filter(c=>norm((c.originalName||c.name)+' '+c.name+' '+c.group+' '+(c.detail||'')).includes(q));
- $('leftItems').innerHTML=(origin.length&&!q?`<p class="file-status">엑셀 원본의 급여명과 표시 순서를 유지합니다. (${origin.length}개)</p>`:'')+(groupList(items)||'<p class="empty">검색 결과가 없습니다.</p>');
- $('leftItems').querySelectorAll('[data-left]').forEach(x=>x.onchange=()=>{const d=current(),name=x.dataset.left;d.recommended=x.checked?sourceSortedSelected(d,[...d.recommended,name]):d.recommended.filter(v=>norm(v)!==norm(name));scheduleSave();diffRender();});}
+ $('leftItems').innerHTML=(origin.length&&!q?`<p class="file-status">엑셀 원본 급여 ${origin.length}개를 원본 순서대로 표시합니다. 아래 방문요양·방문목욕 추가급여는 <strong>엑셀에 없는 경우 선택되지 않은 상태</strong>로 표시되며, 실제 공단 권장 항목인 경우에만 체크하세요.</p>`:'')+(groupList(items)||'<p class="empty">검색 결과가 없습니다.</p>');
+ $('leftItems').querySelectorAll('[data-left]').forEach(x=>x.onchange=()=>{
+  const d=current(),name=x.dataset.left;
+  d.recommended=x.checked?sourceSortedSelected(d,[...d.recommended,name]):d.recommended.filter(v=>norm(v)!==norm(name));
+  scheduleSave();diffRender();
+ });
+}
+
 let autoRules=window.BENEFIT_AUTO_RULES;
 window.benefitAutoRulesChanged=v=>{autoRules=window.mergeBenefitRules(v);};
 function basicRender(){const d=current(),v=d.basic||(d.basic={grade:'',dent:'미착용',food:'일반식',meal:'2',med:'0',checks:[]});const select=(key,label,items)=>`<label style="display:grid;gap:6px">${label}<select data-basic="${key}">${items.map(x=>`<option ${v[key]===x?'selected':''} value="${esc(x)}">${esc(x||'선택하세요')}</option>`).join('')}</select></label>`; $('basicFields').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;padding:18px;background:#f8fafc;border:1px solid #dbe4ef;border-radius:12px">${select('grade','장기요양등급',['','인지지원등급','5등급','4등급','3등급','2등급','1등급'])}${select('dent','틀니',['미착용','완전틀니','부분틀니'])}${select('food','식사형태',['일반식','다진식','죽식'])}${select('meal','식사횟수 (일)',['1','2','3'])}${select('med','복약횟수 (일)',['0','1','2','3','4'])}<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:18px">${['지팡이','워커','휠체어','기저귀','요실금','변비','목욕','보청기'].map(x=>`<label style="display:flex;align-items:center;gap:6px"><input style="width:auto" type="checkbox" data-condition="${x}" ${v.checks.includes(x)?'checked':''}>${x}</label>`).join('')}</div></div>`; $('basicFields').querySelectorAll('[data-basic]').forEach(x=>x.onchange=()=>{v[x.dataset.basic]=x.value;scheduleSave()});$('basicFields').querySelectorAll('[data-condition]').forEach(x=>x.onchange=()=>{v.checks=x.checked?[...new Set([...v.checks,x.dataset.condition])]:v.checks.filter(y=>y!==x.dataset.condition);scheduleSave()});}
@@ -115,7 +136,8 @@ $('copyAllGoals').onclick=()=>{const rows=goalGroups(current()).filter(g=>g.text
 window.benefitGoalsChanged=x=>{goalDefaults=x||{};goalLoaded=true;goalError='';goalRender();};window.benefitGoalsError=x=>{goalError=x;goalRender();};
 // 개인별장기요양이용계획서 원본 항목명. 쉼표가 급여명 내부에 있는 경우도 한 항목으로 인식한다.
 const excelExtraNames=[
- '취사','세탁','청소 및 주변 정돈','장보기','생활환경 관리(위생적 환경조성, 위험요인 제거 등)',
+  '취사','식사준비','세탁','청소 및 주변 정돈','장보기',
+ '환경관리(위생적 환경조성, 위험요인 제거 등)','생활환경 관리(위생적 환경조성, 위험요인 제거 등)', 
  '목욕 준비','목욕을 위한 이동 도움','목욕 수행','목욕 후 뒷정리',
  '단기기억력 향상 활동지원','시간지남력 향상 활동지원','이해력 향상 활동지원',
  '집안일 순서익히고 반복훈련, 함께하기','돈계산, 금전관리 방법 익히기','물건사기 연습 및 함께하기',
