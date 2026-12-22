@@ -122,18 +122,13 @@ let autoRules=window.BENEFIT_AUTO_RULES;
 window.benefitAutoRulesChanged=v=>{autoRules=window.mergeBenefitRules(v);};
 function basicRender(){const d=current(),v=d.basic||(d.basic={grade:'',dent:'미착용',food:'일반식',meal:'2',med:'0',checks:[]});const select=(key,label,items)=>`<label style="display:grid;gap:6px">${label}<select data-basic="${key}">${items.map(x=>`<option ${v[key]===x?'selected':''} value="${esc(x)}">${esc(x||'선택하세요')}</option>`).join('')}</select></label>`; $('basicFields').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;padding:18px;background:#f8fafc;border:1px solid #dbe4ef;border-radius:12px">${select('grade','장기요양등급',['','인지지원등급','5등급','4등급','3등급','2등급','1등급'])}${select('dent','틀니',['미착용','완전틀니','부분틀니'])}${select('food','식사형태',['일반식','다진식','죽식'])}${select('meal','식사횟수 (일)',['1','2','3'])}${select('med','복약횟수 (일)',['0','1','2','3','4'])}<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:18px">${['지팡이','워커','휠체어','기저귀','요실금','변비','목욕','보청기'].map(x=>`<label style="display:flex;align-items:center;gap:6px"><input style="width:auto" type="checkbox" data-condition="${x}" ${v.checks.includes(x)?'checked':''}>${x}</label>`).join('')}</div></div>`; $('basicFields').querySelectorAll('[data-basic]').forEach(x=>x.onchange=()=>{v[x.dataset.basic]=x.value;scheduleSave()});$('basicFields').querySelectorAll('[data-condition]').forEach(x=>x.onchange=()=>{v.checks=x.checked?[...new Set([...v.checks,x.dataset.condition])]:v.checks.filter(y=>y!==x.dataset.condition);scheduleSave()});}
 function insertBenefit(d,item){const g=item.group;if(['옷갈아입기','세면하기','양치하기'].includes(g)&&item.name!=='틀니관리')d.provided=d.provided.filter(x=>{const group=x.group||catalog.find(c=>c.name===x.name)?.group;return group!==g||x.name==='틀니관리'});if(!d.provided.some(x=>norm(x.name)===norm(item.name)))d.provided.push(item);}
-function applyAuto(){const d=current(),v=d.basic;if(!v.grade){$('autoStatus').textContent='등급을 선택하세요.';return false;}if(d.provided.length&&!confirm('현재 센터 이용 급여를 자동 추천으로 교체할까요?'))return false;const keys=['공통',v.grade,...v.checks,v.dent,v.food,...(!v.checks.some(x=>['지팡이','워커','휠체어'].includes(x))?['보조기구 없음']:[]),...(Number(v.med)>0?['복약']:[])];let names=[...new Set(keys.flatMap(k=>autoRules[k]||[]))];// 틀니를 착용하는 경우, 등급과 관계없이 양치 급여는 '양치도구 준비'로 통일한다.
-// 틀니관리는 기존 틀니 선택 규칙대로 별도 유지하며, 다른 위생 영역은 변경하지 않는다.
-if(v.dent==='부분틀니'||v.dent==='완전틀니'){
- const oralLevels=new Set(['양치도구 준비','양치질 지시 및 지켜보기','양치질 도움','전적인 도움받아 양치질하기'].map(norm));
- let oralReplaced=false;
- names=names.map(n=>{
-  if(!oralLevels.has(norm(n)))return n;
-  if(oralReplaced)return null;
-  oralReplaced=true;
-  return '양치도구 준비';
- }).filter(Boolean);
- if(!oralReplaced)names.push('양치도구 준비');
+function applyAuto(){const d=current(),v=d.basic;if(!v.grade){$('autoStatus').textContent='등급을 선택하세요.';return false;}if(d.provided.length&&!confirm('현재 센터 이용 급여를 자동 추천으로 교체할까요?'))return false;const keys=['공통',v.grade,...v.checks,v.dent,v.food,...(!v.checks.some(x=>['지팡이','워커','휠체어'].includes(x))?['보조기구 없음']:[]),...(Number(v.med)>0?['복약']:[])];let names=[...new Set(keys.flatMap(k=>autoRules[k]||[]))];// 완전틀니: 양치하기 급여는 틀니관리만 추천합니다.
+// 부분틀니: 틀니관리와 양치도구 준비를 함께 추천합니다.
+if(v.dent==='완전틀니'||v.dent==='부분틀니'){
+ const oralNames=new Set(catalog.filter(x=>x.group==='양치하기').map(x=>norm(x.name)));
+ names=names.filter(n=>!oralNames.has(norm(n)));
+ names.push('틀니관리');
+ if(v.dent==='부분틀니')names.push('양치도구 준비');
  names=[...new Set(names)];
 }d.provided=[];for(const name of names)insertBenefit(d,{...catalog.find(c=>c.name===name),name});d.fileName='';d.autoApplied=true;d.quickCounts={...d.quickCounts,'식사하기':v.meal,'약복용':v.med};step=1;render();scheduleSave();return true;}
 $('applyAuto').onclick=applyAuto;
@@ -268,7 +263,7 @@ function getRows(wb){
 }
 const cognitiveTargets=['인지기능프로그램','인지활동형 프로그램 실시(인지자극활동, 일상생활 함께하기)'];
 const oralTargets=['양치도구 준비','양치질 지시 및 지켜보기','양치질 도움','전적인 도움받아 양치질하기','틀니관리'];
-const replaceDefaults=[['이동 시 부축 도움','이동 시 적절한 보조기구 사용 도움'],['지역사회의 다양한 자원 연계','정서적 안정된 환경조성'],['투약관리 지도','정확한 복약도움(시간, 용량, 용법 등)'],['약 복용 및 인슐린 주사','정확한 복약도움(시간, 용량, 용법 등)'],['관절구축예방간호','관절운동지원'],['침구린넨 교환 및 정리','환경관리'],['정서적 안정된 환경조성','말벗 및 위로 등 정서적 지원'],...['인지기능악화 예방활동(인지활동형 프로그램 이외)','치매간호'].flatMap(source=>cognitiveTargets.map(target=>[source,target])),...oralTargets.map(target=>['구강간호',target])];
+const replaceDefaults=[['인지기능프로그램','인지활동형 프로그램 실시(인지자극활동, 일상생활 함께하기)'],['이동 시 부축 도움','이동 시 적절한 보조기구 사용 도움'],['지역사회의 다양한 자원 연계','정서적 안정된 환경조성'],['투약관리 지도','정확한 복약도움(시간, 용량, 용법 등)'],['약 복용 및 인슐린 주사','정확한 복약도움(시간, 용량, 용법 등)'],['관절구축예방간호','관절운동지원'],['침구린넨 교환 및 정리','환경관리'],['정서적 안정된 환경조성','말벗 및 위로 등 정서적 지원'],...['인지기능악화 예방활동(인지활동형 프로그램 이외)','치매간호'].flatMap(source=>cognitiveTargets.map(target=>[source,target])),...oralTargets.map(target=>['구강간호',target])];
 function particle(name){const t=name.replace(/\s*\([^)]*\)$/, '');const c=t.charCodeAt(t.length-1)-0xac00;return c>=0&&c<=11171&&c%28!==0?'은':'는';}
 function replaceText(m){return (m.text&&!slotPattern().test(m.text)?m.text:null)||`${m.source}${particle(m.source)} ${m.target}${(()=>{const t=m.target.replace(/\s*\([^)]*\)$/, '');const c=t.charCodeAt(t.length-1)-0xac00;return c>=0&&c<=11171&&c%28!==0&&c%28!==8?'으로':'로';})()} 대체하여 제공함.`;}
 function mappingMatches(){const d=current(),provided=planSorted(d.provided).map(x=>x.name),add=provided.filter(k=>!d.recommended.some(r=>norm(r)===norm(k))),remove=d.recommended.filter(k=>!provided.some(p=>norm(p)===norm(k))),usedA=new Set(),usedR=new Set(),matches=[];const disabled={};const group=n=>catalog.find(c=>norm(c.name)===norm(n))?.group;const rules=[...replaceDefaults.map(([source,target])=>({source,target})),...mappings.filter(m=>m.kind==='replace'&&!replaceDefaults.some(([source])=>norm(source)===norm(m.source)))];for(const r of remove){if(norm(r)===norm('비상연락망 준비'))continue;const candidates=[...rules.filter(m=>norm(m.source)===norm(r)),...provided.filter(t=>['옷갈아입기','세면하기','양치하기'].includes(group(r))&&group(r)===group(t)&&r!=='틀니관리'&&t!=='틀니관리').map(target=>({source:r,target}))];for(const m of candidates){const t=provided.find(x=>norm(x)===norm(m.target));if(!t||disabled[r+'→'+t])continue;matches.push({...m,source:r,target:t});usedR.add(r);usedA.add(t);break;}}return {matches,add:add.filter(x=>!usedA.has(x)),remove:remove.filter(x=>!usedR.has(x))};}
