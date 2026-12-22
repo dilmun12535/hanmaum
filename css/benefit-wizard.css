@@ -80,3 +80,11 @@
 #diseaseItems .wizard-field-card { min-width: 0; }
 
 .wizard-step #diffItems{max-height:none;overflow:visible}.wizard-step .benefit-top{grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}#diffItems section{margin:16px 0}#diffItems h3{display:flex;align-items:center;justify-content:space-between}#diffItems .diff-row p{white-space:pre-wrap;margin:8px 0}
+
+/* 개인별장기요양이용계획서 공단 권장 급여: 원본 순서를 세로 목록 그대로 표시 */
+#leftItems.wizard-list{max-height:none;overflow:visible}
+
+/* ③ 공단 권장 급여는 전체 페이지에서 아래로 연속 확인할 수 있도록 내부 스크롤을 사용하지 않는다. */
+.wizard-step #leftItems.wizard-list{max-height:none!important;overflow:visible!important;overscroll-behavior:auto!important}
+.wizard-step #leftItems .benefit-group h3{position:static;top:auto}
+.wizard-step #leftItems .benefit-group{margin:0 0 10px}

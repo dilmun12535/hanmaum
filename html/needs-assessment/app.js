@@ -84,13 +84,25 @@ const familyOptionDefaults={
  economic:{'안정':'주수발자의 경제상태는 안정적인 편이심.','불안정':'주수발자의 경제상태에 어려움이 있으심.','연금생활':'주수발자는 연금으로 생활하고 계심.','기초생활수급':'주수발자는 기초생활수급 대상자이심.','의료급여':'주수발자는 의료급여 대상자이심.'},
  burden:{'전혀 부담되지 않음':'수발에 대한 부담은 없다고 하심.','아주 가끔 부담됨':'수발에 대한 부담을 아주 가끔 느낀다고 하심.','가끔 부담됨':'수발에 대한 부담을 가끔 느낀다고 하심.','자주 부담됨':'수발에 대한 부담을 자주 느낀다고 하심.','항상 부담됨':'수발에 대한 부담을 항상 느낀다고 하심.'}
 };
-function familyOptionText(group,choice){return settings.familyOptionPhrases?.[group]?.[choice]??familyOptionDefaults[group]?.[choice]??'';}
+function normalizeFamilyEconomicText(value){
+ // 이전 버전에서 저장한 관계 변수는 경제상태 문장에서는 관계명이 아니라 '주수발자'를 의미합니다.
+ return String(value??'').replace(/\{\s*주수발자\s*관계\s*\}/g,'주수발자').replace(/주수발자의의/g,'주수발자의');
+}
+function familyOptionText(group,choice){
+ const phrase=settings.familyOptionPhrases?.[group]?.[choice]??familyOptionDefaults[group]?.[choice]??'';
+ return group==='economic'?normalizeFamilyEconomicText(phrase):phrase;
+}
 const familyDefaults={
  children:'- 슬하에 {자녀내역}이 있으심.',
  living:'- {거주환경}에서 {생활형태}하고 계심.',
- care:'- {주수발자관계}께서 주수발을 담당하고 계심. {거주지역문장}{경제상태문장} {수발부담문장}',
- noCare:'- 현재 주수발자는 없으심. {경제상태문장}'
+ care:'- {주수발자관계}께서 주수발을 담당하고 계심.',
+ location:'- {주수발자관계}께서는 {거주지역}에 거주하고 계심.',
+ noCare:'- 현재 주수발자는 없으심.'
 };
+function familyApplyTemplate(key, values){
+ const source=String(settings.familyTemplates?.[key]??familyDefaults[key]??'');
+ return source.replace(/\{([^{}]+)\}/g, (match,name)=>Object.prototype.hasOwnProperty.call(values,name)?String(values[name]??''):match).trim();
+}
 function familyText(){
  const v=state[6], sons=Math.max(0,Number(v['아들 수'])||0), daughters=Math.max(0,Number(v['딸 수'])||0);
  const children=[sons?`아드님 ${sons}명`:'',daughters?`따님 ${daughters}명`:''].filter(Boolean).join(', ');
@@ -106,31 +118,25 @@ function familyText(){
  const life=living.includes('독거')?'혼자 생활':companions.length?`${companions.join(', ')}과 함께 생활`:'생활';
  const relRaw=v['주수발자 관계']==='기타'?(v['주수발자 관계 기타']||'주수발자'):v['주수발자 관계'];
  const relNames={'배우자':'배우자분','자녀':'자녀분','자부':'며느님','사위':'사위분','형제자매':'형제자매분','친척':'친척분'};
- const childCare=v['주수발자 자녀 구분'];
- const siblingCare=v['주수발자 형제자매 구분'];
  const childCareNames={'아들':'아드님','딸':'따님'};
  const siblingCareNames={'형':'형님','누나':'누님','오빠':'오라버니','언니':'언니','남동생':'남동생분','여동생':'여동생분'};
- const rel=relRaw==='자녀'?(childCareNames[childCare]||'자녀분'):relRaw==='형제자매'?(siblingCareNames[siblingCare]||'형제자매분'):(relNames[relRaw]||relRaw||'주수발자');
- const subject=rel.endsWith('께서')?rel:rel+'께서';
- const locationSubject=rel.endsWith('께서는')?rel:rel+'께서는';
+ const rel=relRaw==='자녀'?(childCareNames[v['주수발자 자녀 구분']]||'자녀분'):relRaw==='형제자매'?(siblingCareNames[v['주수발자 형제자매 구분']]||'형제자매분'):(relNames[relRaw]||relRaw||'주수발자');
  const location=v['주수발자 거주지역'];
- const locationSentence=location==='같은 지역'?`${locationSubject} 같은 지역에 거주하고 계심.`:location==='다른 지역'?`${locationSubject} 다른 지역에 거주하고 계심.`:'';
- const economic=familyOptionText('economic',v['경제상태']);
- const burden=familyOptionText('burden',v['수발 부담']);
+ const values={'자녀내역':children,'거주환경':home||'','생활형태':life,'주수발자관계':rel,'주수발자 관계':rel,'거주지역':location||'','경제상태문장':familyOptionText('economic',v['경제상태']),'수발부담문장':familyOptionText('burden',v['수발 부담'])};
  const lines=[];
- if(children)lines.push(`- 슬하에 ${children}이 있으심.`);
- if(home)lines.push(living.includes('독거')?`- ${home}에서 혼자 생활하고 계심.`:`- ${home}에서 ${life}하고 계심.`);
+ if(children)lines.push(familyApplyTemplate('children',values));
+ if(home)lines.push(familyApplyTemplate('living',values));
  if(v['주수발자']==='유'){
-  lines.push(`- ${subject} 주수발을 담당하고 계심.`);
-  if(locationSentence)lines.push(`- ${locationSentence}`);
-  if(economic)lines.push(`- ${economic}`);
-  if(burden)lines.push(`- ${burden}`);
+  lines.push(familyApplyTemplate('care',values));
+  if(location==='같은 지역'||location==='다른 지역')lines.push(familyApplyTemplate('location',values));
+  if(values['경제상태문장'])lines.push(values['경제상태문장']);
+  if(values['수발부담문장'])lines.push(values['수발부담문장']);
  }else{
-  lines.push('- 현재 주수발자는 없으심.');
-  if(economic)lines.push(`- ${economic}`);
+  lines.push(familyApplyTemplate('noCare',values));
+  if(values['경제상태문장'])lines.push(values['경제상태문장']);
  }
  if(String(v['가족 및 환경 추가 설명']||'').trim())lines.push(v['가족 및 환경 추가 설명'].trim());
- return lines.join('\n');
+ return lines.filter(Boolean).map(line=>String(line).split('\n').map(part=>part.trim()?(/^-\s/.test(part.trim())?part.trim():'- '+part.trim()):'').join('\n')).join('\n');
 }
 function renderFamily(area){
  const v=state[6];Object.assign(v,{'동거인 목록':v['동거인 목록']||['독거'],'아들 수':v['아들 수']??'0','딸 수':v['딸 수']??'0','주수발자 관계':v['주수발자 관계']||'자녀','주수발자 거주지역':v['주수발자 거주지역']??'선택 안 함'});
@@ -171,16 +177,28 @@ function renderFamily(area){
  const housing=field('거주환경');radio(housing,'거주환경',['아파트','단독주택','연립주택','다세대주택','기타'],()=>{draw();show(6)});if(v['거주환경']==='기타')input(housing,'기타 거주환경','거주환경 기타');
  const extra=field('가족 및 환경 추가 설명 (선택)');const ta=document.createElement('textarea');ta.value=v['가족 및 환경 추가 설명']||'';ta.oninput=()=>{v['가족 및 환경 추가 설명']=ta.value;update()};extra.append(ta);
  if(role==='admin'){
-  const admin=document.createElement('div');admin.className='adminbox';admin.innerHTML='<strong>관리자: 가족 및 환경상태 출력 문구</strong><p class="muted">아래 선택지별 문구를 수정하면 해당 선택에서 자동 적용됩니다.</p>';
-  for(const [k,name] of [['children','자녀'],['living','거주환경'],['care','주수발자 있음'],['noCare','주수발자 없음']]){const label=document.createElement('label');label.className='admin-label';label.textContent=name;const t=document.createElement('textarea');t.dataset.familyTemplate=k;t.value=settings.familyTemplates?.[k]||familyDefaults[k];label.append(t);admin.append(label)}
+  const admin=document.createElement('div');admin.className='adminbox';
+  admin.innerHTML='<strong>관리자 · 가족 및 환경상태 문구 개별 수정</strong><p class="muted">아래 입력창에서 문장을 직접 수정하고 저장하세요. 선택지별 기본 문구가 변경됩니다. 현재 어르신에게만 적용하려면 오른쪽 미리보기의 「문장 직접 수정」을 사용하세요.</p>';
+  const templateHeading=document.createElement('h4');templateHeading.textContent='가족관계·거주환경 기본 출력 문구';admin.append(templateHeading);
+  const templateHelp=document.createElement('p');templateHelp.className='muted';templateHelp.textContent='{주수발자관계}는 선택한 관계(자녀를 선택한 경우 아들/딸 구분 포함)로 바뀝니다. 문구를 수정한 뒤 아래 저장 버튼을 누르세요.';admin.append(templateHelp);
+  for(const [key,label] of [['children','자녀'],['living','거주환경'],['care','주수발자 있음'],['location','주수발자 거주지역'],['noCare','주수발자 없음']]){
+   const field=document.createElement('label');field.className='admin-label';field.textContent=label;
+   const editor=document.createElement('textarea');editor.dataset.familyTemplate=key;editor.value=settings.familyTemplates?.[key]??familyDefaults[key];editor.rows=2;field.append(editor);admin.append(field);
+  }
   for(const [group,groupLabel] of [['economic','주수발자 경제상태'],['burden','수발 부담']]){
    const heading=document.createElement('h4');heading.textContent=groupLabel+' · 선택지별 출력 문장';admin.append(heading);
    Object.keys(familyOptionDefaults[group]).forEach(choice=>{
     const label=document.createElement('label');label.className='admin-label';label.textContent=choice;
-    const ta=document.createElement('textarea');ta.dataset.familyOptionGroup=group;ta.dataset.familyOptionChoice=choice;ta.value=familyOptionText(group,choice);label.append(ta);admin.append(label);
+    const ta=document.createElement('textarea');ta.dataset.familyOptionGroup=group;ta.dataset.familyOptionChoice=choice;ta.value=familyOptionText(group,choice);ta.rows=2;label.append(ta);admin.append(label);
    });
   }
-  const btn=document.createElement('button');btn.className='primary';btn.textContent='가족 및 환경 문구 저장';btn.onclick=()=>{settings.familyTemplates??={};admin.querySelectorAll('[data-family-template]').forEach(t=>settings.familyTemplates[t.dataset.familyTemplate]=t.value);settings.familyOptionPhrases??={};admin.querySelectorAll('[data-family-option-group]').forEach(t=>{(settings.familyOptionPhrases[t.dataset.familyOptionGroup]??={})[t.dataset.familyOptionChoice]=t.value});save();update();alert('저장했습니다.')};admin.append(btn);area.append(admin)
+  const note=document.createElement('p');note.className='muted';note.textContent='자녀·거주환경·주수발자 관계 문장은 선택값에 따라 자동 작성됩니다. 현재 어르신의 해당 문장을 바꾸려면 미리보기에서 「문장 직접 수정」을 누르세요.';admin.append(note);
+  const localLabel=document.createElement('h4');localLabel.textContent='현재 작성 중인 판단근거 전체 문장 수정';admin.append(localLabel);
+  const localHelp=document.createElement('p');localHelp.className='muted';localHelp.textContent='여기서 수정한 내용은 현재 작성 화면의 미리보기와 복사에만 반영되며 관리자 기본 문구는 변경되지 않습니다.';admin.append(localHelp);
+  const localText=document.createElement('textarea');localText.rows=7;localText.style.width='100%';localText.value=result(6);admin.append(localText);
+  localText.addEventListener('input',()=>{needsLocalEdits[6]=localText.value;update()});
+  const resetLocal=document.createElement('button');resetLocal.type='button';resetLocal.textContent='현재 문장 자동 생성으로 되돌리기';resetLocal.onclick=()=>{delete needsLocalEdits[6];localText.value=formatDecisionBullets(rawResult(6));update()};admin.append(resetLocal);
+  const btn=document.createElement('button');btn.className='primary';btn.textContent='가족 및 환경 문구 저장';btn.onclick=()=>{settings.familyTemplates??={};admin.querySelectorAll('[data-family-template]').forEach(t=>settings.familyTemplates[t.dataset.familyTemplate]=t.value);settings.familyOptionPhrases??={};admin.querySelectorAll('[data-family-option-group]').forEach(t=>{(settings.familyOptionPhrases[t.dataset.familyOptionGroup]??={})[t.dataset.familyOptionChoice]=t.dataset.familyOptionGroup==='economic'?normalizeFamilyEconomicText(t.value):t.value});save();delete needsLocalEdits[6];update();localText.value=result(6);alert('저장했습니다.')};admin.append(btn);area.append(admin)
  }
 }
 // 자원이용 욕구: 관리자 병원 목록 및 전화번호 자동 입력
@@ -213,22 +231,26 @@ function renderResources(area){
 const diseaseGroups=[
  ['만성질환',['당뇨','고혈압','만성 호흡기질환','암','기타']],
  ['순환기계',['뇌경색','뇌출혈','협심증','심근경색증','고지혈증','기타']],
- ['신경계',['치매','파킨슨병','간질','기타']],
+ ['신경계',['치매','경도인지장애','파킨슨병','간질','기타']],
  ['근골격계',['관절염','요통','좌골통','골절 등 후유증','기타']],
  ['정신·행동장애',['조울증','우울증','수면장애','정신질환','기타']],
  ['호흡기계',['호흡곤란','결핵','기관지 절개관','흡인','산소요법','기타']],
  ['만성 신장질환',['만성신부전증','복막투석','혈액투석','기타']],
  ['기타 질환',['알레르기(식품)','알레르기(기타)','기타']]
 ];
-const diseaseState={checked:{},extra:{},history:'',dementia:'',notes:''};
+const diseaseOptionDefaults={"만성질환::당뇨":["당뇨가 있으시어 약을 통해 조절하고 계심.","당뇨가 있으시며 간헐적으로 갈증을 느끼심.","당뇨가 있으시며 손발이 저린 증상이 있으심."],"만성질환::고혈압":["고혈압이 있으시어 약을 통해 조절하고 계심.","고혈압이 있으시며 간헐적으로 어지러움을 느끼심.","고혈압이 있으시며 간헐적으로 두통이 있으심."],"만성질환::만성 호흡기질환":["만성 호흡기질환이 있으시어 약을 통해 조절하고 계심.","만성 호흡기질환이 있으시며 기침과 가래가 자주 발생하심.","만성 호흡기질환이 있으시며 활동 시 숨이 차는 경우가 있으심."],"만성질환::암":["암 진단을 받으시어 치료를 받고 계심.","암 진단을 받으셨으며 쉽게 피로감을 느끼심.","암 진단을 받으셨으며 식욕이 저하된 상태이심."],"순환기계::뇌경색":["뇌경색 병력이 있으시어 약을 복용하고 계심.","뇌경색 후유증으로 인해 한쪽 팔이나 다리의 움직임에 어려움이 있으심.","뇌경색 후유증으로 인해 보행 시 균형을 잡는 데 어려움이 있으심."],"순환기계::뇌출혈":["뇌출혈 병력이 있으시어 약을 복용하고 계심.","뇌출혈 후유증으로 인해 한쪽 신체의 움직임이 저하된 상태이심.","뇌출혈 후유증으로 인해 보행 시 불안정한 모습을 보이심."],"순환기계::협심증":["협심증이 있으시어 약을 통해 조절하고 계심.","협심증이 있으시며 간헐적으로 가슴이 답답함을 느끼심.","협심증이 있으시며 활동 시 가슴에 통증이 있으심."],"순환기계::심근경색증":["심근경색증 병력이 있으시어 약을 복용하고 계심.","심근경색증 병력이 있으시며 신체활동 시 쉽게 피로감을 느끼심.","심근경색증 병력이 있으시며 활동 시 숨이 차는 경우가 있으심."],"순환기계::고지혈증":["고지혈증이 있으시어 약을 통해 조절하고 계심.","고지혈증이 있으시나 특별한 자각증상은 없으심.","고지혈증 진단을 받으셨으며 현재 특별한 불편함 없이 생활하고 계심."],"신경계::치매":["치매가 있으시어 치매약을 복용하고 계심.","치매로 인해 최근 일을 기억하는 데 어려움이 있으심.","치매로 인해 같은 질문을 반복하시는 모습을 보이심."],"신경계::경도인지장애":["경도인지장애가 있으시며 처방된 약을 복용하고 계심.","경도인지장애가 있으시어 최근 일을 기억하는 데 간헐적인 어려움이 있으심.","경도인지장애가 있으시며 물건을 둔 위치를 잊어버리는 경우가 있으심."],"신경계::파킨슨병":["파킨슨병이 있으시어 약을 통해 조절하고 계심.","파킨슨병으로 인해 손 떨림 증상이 있으심.","파킨슨병으로 인해 움직임이 느리고 보폭이 좁아진 모습을 보이심."],"신경계::간질":["간질이 있으시어 약을 통해 발작을 조절하고 계심.","간질이 있으시며 발작이 발생한 이력이 있으심.","간질이 있으시며 의식 변화가 동반된 발작을 경험하신 적이 있으심."],"근골격계::관절염":["관절염이 있으시어 약을 통해 조절하고 계심.","관절염으로 인해 무릎 등 관절 부위에 통증이 있으심.","관절염으로 인해 보행 및 자세 변경 시 불편함이 있으심."],"근골격계::요통":["요통이 있으시어 약을 통해 통증을 조절하고 계심.","요통으로 인해 장시간 앉아 있을 때 허리에 통증이 있으심.","요통으로 인해 허리를 숙이거나 자세를 변경할 때 불편함이 있으심."],"근골격계::좌골통":["좌골통이 있으시어 약을 통해 통증을 조절하고 계심.","좌골통으로 인해 엉덩이에서 다리로 이어지는 통증이 있으심.","좌골통으로 인해 다리가 저리거나 당기는 증상이 있으심."],"근골격계::골절 등 후유증":["골절 병력이 있으시어 해당 부위의 치료를 받으신 이력이 있으심.","골절 후유증으로 인해 해당 부위에 통증이 있으심.","골절 후유증으로 인해 움직임에 제한이 있으심."],"정신·행동장애::조울증":["조울증이 있으시어 약을 통해 조절하고 계심.","조울증이 있으시며 기분 변화가 잦은 모습을 보이심.","조울증이 있으시며 수면시간이 불규칙한 모습을 보이심."],"정신·행동장애::우울증":["우울증이 있으시어 약을 통해 조절하고 계심.","우울증으로 인해 의욕이 저하된 모습을 보이심.","우울증이 있으시며 간헐적으로 무기력함을 느끼심."],"정신·행동장애::수면장애":["수면장애가 있으시어 약을 통해 수면을 조절하고 계심.","수면장애로 인해 잠드는 데 어려움이 있으심.","수면장애가 있으시며 밤중에 자주 잠에서 깨시는 경우가 있으심."],"정신·행동장애::정신질환":["정신질환이 있으시어 약을 통해 조절하고 계심.","정신질환이 있으시며 감정 변화가 나타나는 모습을 보이심.","정신질환이 있으시며 간헐적으로 불안감을 느끼심."],"호흡기계::호흡곤란":["호흡곤란 증상이 있으시어 호흡에 불편함이 있으심.","가벼운 신체활동에도 숨이 차는 경우가 있으심.","호흡곤란으로 인해 활동 중 자주 휴식을 취하심."],"호흡기계::결핵":["결핵 진단을 받으시어 치료를 받고 계심.","결핵이 있으시며 기침이 지속되는 증상이 있으심.","결핵이 있으시며 가래가 자주 발생하심."],"호흡기계::기관지 절개관":["기관절개관을 유지하고 계심.","기관절개관을 유지하고 계시며 분비물 배출에 도움이 필요하심.","기관절개관으로 인해 의사소통에 어려움이 있으심."],"호흡기계::흡인":["기도 분비물 배출을 위해 흡인 관리를 받고 계심.","가래 등 분비물을 스스로 배출하는 데 어려움이 있으심.","기도 분비물로 인해 호흡 시 불편함이 있으심."],"호흡기계::산소요법":["산소요법을 적용하고 계심.","산소요법을 적용하고 계시며 활동 시 숨이 차는 경우가 있으심.","산소요법을 적용하고 계시며 호흡에 불편함이 있으심."],"만성 신장질환::만성신부전증":["만성신부전증이 있으시어 치료를 받고 계심.","만성신부전증이 있으시며 쉽게 피로감을 느끼심.","만성신부전증이 있으시며 다리에 부종이 있으심."],"만성 신장질환::복막투석":["정기적으로 복막투석을 받고 계심.","복막투석을 받고 계시며 복부에 불편함이 있으심.","복막투석을 받고 계시며 투석 후 피로감을 느끼심."],"만성 신장질환::혈액투석":["정기적으로 혈액투석을 받고 계심.","혈액투석 후 쉽게 피로감을 느끼심.","혈액투석 후 간헐적으로 어지러움을 느끼심."],"기타 질환::알레르기(식품)":["특정 식품에 알레르기가 있으심.","특정 식품 섭취 후 피부 가려움이 나타난 이력이 있으심.","특정 식품 섭취 후 두드러기가 발생한 이력이 있으심."],"기타 질환::알레르기(기타)":["알레르기 진단 이력이 있으심.","알레르기로 인해 피부 가려움이 있으심.","알레르기로 인해 재채기와 콧물이 자주 발생하심."]};
+const diseaseState={checked:{},options:{},extra:{},history:'',dementia:'',notes:''};
+function diseaseOptions(k){return settings.diseaseOptions?.[k]||diseaseOptionDefaults[k]||null;}
+function diseaseSelected(k){return diseaseState.options[k]||[];}
 function diseaseText(){
  const selected=[];
  for(const [group,items] of diseaseGroups)for(const item of items){const k=group+'::'+item;if(!diseaseState.checked[k])continue;
  const custom= item==='기타'?diseaseState.extra[k]?.trim():'';
  if(item==='기타'&&!custom)continue;
  const label=(item==='치매'&&diseaseState.dementia)?`${diseaseState.dementia} 치매`:custom||item;
- const phrase=settings.diseasePhrases?.[k]??'{질환명}이 있으심.';
- selected.push(phrase.replaceAll('{질환명}',label).replaceAll('{중증도}',diseaseState.dementia||'중증도 미입력'));
+ const opts=diseaseOptions(k);
+ if(opts){for(const idx of diseaseSelected(k)){const phrase=opts[idx];if(phrase?.trim())selected.push(phrase.replaceAll('{질환명}',label).replaceAll('{중증도}',diseaseState.dementia||''));}}
+ else {const phrase=settings.diseasePhrases?.[k]??'{질환명}이 있으심.';selected.push(phrase.replaceAll('{질환명}',label).replaceAll('{중증도}',diseaseState.dementia||''));}
  }
  return [diseaseState.history.trim()?`과거 병력: ${diseaseState.history.trim()}`:'',...selected,diseaseState.notes.trim()].filter(Boolean).join('\n')||'선택된 질환이 없습니다.';
 }
@@ -246,9 +268,9 @@ function renderDisease(area){
   const title=document.createElement('label');title.textContent=group;wrap.appendChild(title);
   const chips=document.createElement('div');chips.className='chips';wrap.appendChild(chips);
   for(const item of items){
-   const k=group+'::'+item;let otherWrap=null;let dementiaSelect=null;const chip=document.createElement('label');chip.className='chip';
+   const k=group+'::'+item;let otherWrap=null;let dementiaSelect=null;let optionWrap=null;const chip=document.createElement('label');chip.className='chip';
    const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!diseaseState.checked[k];
-   cb.onchange=()=>{diseaseState.checked[k]=cb.checked;if(item==='기타'&&otherWrap)otherWrap.classList.toggle('hidden',!cb.checked);if(dementiaSelect){dementiaSelect.disabled=false;if(!cb.checked)diseaseState.dementia='';dementiaSelect.value=diseaseState.dementia;}update()};
+   cb.onchange=()=>{diseaseState.checked[k]=cb.checked;if(item==='기타'&&otherWrap)otherWrap.classList.toggle('hidden',!cb.checked);if(optionWrap)optionWrap.classList.toggle('hidden',!cb.checked);if(dementiaSelect){dementiaSelect.disabled=false;if(!cb.checked)diseaseState.dementia='';dementiaSelect.value=diseaseState.dementia;}update()};
    chip.append(cb,document.createTextNode(item));chips.appendChild(chip);
    if(group==='신경계'&&item==='치매'){
     const select=document.createElement('select');select.setAttribute('aria-label','치매 중증도');
@@ -264,7 +286,19 @@ function renderDisease(area){
     input.value=diseaseState.extra[k]||'';input.oninput=()=>{diseaseState.extra[k]=input.value;update()};
     otherWrap=document.createElement('div');otherWrap.className='disease-other-input'+(cb.checked?'':' hidden');otherWrap.appendChild(input);wrap.appendChild(otherWrap)
    }
-   if(role==='admin'){
+   const options=diseaseOptions(k);
+   if(options){
+    optionWrap=document.createElement('div');optionWrap.className='disease-options'+(cb.checked?'':' hidden');
+    const hint=document.createElement('div');hint.className='muted';hint.textContent='실제 확인된 약물·치료 상태 또는 증상만 선택하세요. 복수 선택 가능';optionWrap.appendChild(hint);
+    options.forEach((phrase,idx)=>{const lbl=document.createElement('label');lbl.className='disease-option';const check=document.createElement('input');check.type='checkbox';check.checked=diseaseSelected(k).includes(idx);check.onchange=()=>{const old=diseaseSelected(k);diseaseState.options[k]=check.checked?[...new Set([...old,idx])]:old.filter(n=>n!==idx);update()};const span=document.createElement('span');span.textContent=phrase;lbl.append(check,span);optionWrap.appendChild(lbl)});
+    wrap.appendChild(optionWrap);
+    if(role==='admin'){
+     const admin=document.createElement('div');admin.className='adminbox';const lbl=document.createElement('strong');lbl.textContent=item+' · 3개 문구 수정';admin.appendChild(lbl);
+     const editors=options.map((phrase,idx)=>{const ta=document.createElement('textarea');ta.value=phrase;ta.setAttribute('aria-label',item+' 문구 '+(idx+1));admin.appendChild(ta);return ta});
+     const btn=document.createElement('button');btn.className='primary';btn.textContent='3개 문구 저장';btn.onclick=()=>{(settings.diseaseOptions??={})[k]=editors.map(ta=>ta.value);save();optionWrap.querySelectorAll('.disease-option span').forEach((span,idx)=>span.textContent=editors[idx].value);update()};admin.appendChild(btn);wrap.appendChild(admin)
+    }
+   }
+   if(role==='admin'&&!options){
     const admin=document.createElement('div');admin.className='adminbox';
     const lbl=document.createElement('label');lbl.textContent=item+' 선택 시 출력 문구 ({질환명}, {중증도} 사용 가능)';
     const ta=document.createElement('textarea');ta.value=settings.diseasePhrases?.[k]??'{질환명}이 있으심.';
@@ -436,7 +470,7 @@ function cistText(){
  const tpl=(!configured||configured===cistLegacyTemplate?cistDefaultTemplate:configured).replace(/평가 결과 치매로 인한 전반적인 인지저하가 의심되는 상태이심\./g,'평가 결과 {인지저하원인}로 인한 전반적인 인지저하가 의심되는 상태이심.');
  return tpl.replace(/\{([^{}]+)\}/g,(_,k)=>vals[k]??'').split('\n').filter((line,i,all)=>line.trim()!==''||i>0&&all[i-1].trim()!==''&&all.slice(i+1).some(x=>x.trim()!=='')).join('\n').trim();
 }
-function draw(){document.body.classList.toggle('admin-mode',role==='admin'&&adminEditing);document.body.classList.toggle('staff-mode',!adminEditing);nav.innerHTML='';panels.innerHTML='';sections.forEach((s,i)=>{const b=document.createElement('button');b.textContent=`${i+1}. ${s.title}`;b.onclick=()=>show(i);nav.appendChild(b);const p=document.createElement('section');p.className='panel';p.id='panel'+i;p.innerHTML=`<h2>${i+1}. ${esc(s.title)}</h2><p class="muted">항목을 선택하면 관리자 지정 문구가 자동 생성됩니다.</p><div id="fields${i}"></div><div class="output"><h3>판단근거 미리보기</h3><div class="result" id="result${i}"></div><div class="field" style="margin-top:12px"><button type="button" data-edit-output>문장 직접 수정</button><div data-output-editor hidden style="margin-top:10px"><label>이 어르신의 판단근거 수정 (관리자 기본 문구에는 영향 없음)</label><textarea data-output-text rows="7" style="width:100%;min-height:150px"></textarea><div class="actions"><button type="button" data-reset-output>자동 생성 문구로 되돌리기</button></div></div></div><div class="actions"><button class="primary" data-copy>이 영역 복사</button></div></div>`;panels.appendChild(p);const area=p.querySelector('#fields'+i);if(s.disease){renderDisease(area)}else if(i===6){renderFamily(area)}else if(i===7){renderResources(area)}else if(i===3){renderPhysical(area)}else if(s.cist){area.innerHTML=`<p class="muted">영역별 판정 기준: 지남력 3점 이상, 주의력 2점 이상, 시공간기능 2점, 집행기능 4점 이상, 기억력 6점 이상, 언어기능 3점 이상은 양호 · 0점은 부재 · 그 외는 저하 의심</p><div class="scoregrid">${cistDomains.map(([name,max],j)=>`<label>${name} (0~${max})<input data-score="${j}" type="number" min="0" max="${max}" step="1" placeholder="점수"></label>`).join('')}</div><div class="field"><label>인지저하 원인 (직접 입력)</label><input id="cistCause" type="text" placeholder="예: 치매, 뇌경색"></div><div class="field"><label>문제행동 (1~8번, 해당하는 경우 체크)</label><div class="behavior-list">${cistBehaviors.map((label,j)=>`<label class="behavior-item"><input type="checkbox" data-cist-behavior="${j}"><span>${j+1}. ${esc(label)}</span></label>`).join('')}</div></div><div class="field"><label>추가 관찰 내용</label><textarea id="cistNote" placeholder="필요한 경우에만 입력"></textarea></div><div class="adminbox ${role==='admin'?'':'hidden'}"><strong>CIST 관리자 문구 설정</strong><p class="muted">영역별 점수에 따라 양호·저하 의심·부재로 자동 분류합니다. 사용 가능: {총점}, {영역별점수}, {양호문구}, {저하문구}, {부재문구}, {인지저하원인}, {추가관찰}.</p><label>자동 판단근거 템플릿<textarea id="cistTemplate">${esc(!settings.cist.template||settings.cist.template===cistLegacyTemplate?cistDefaultTemplate:settings.cist.template.replace(/평가 결과 치매로 인한 전반적인 인지저하가 의심되는 상태이심\./g,'평가 결과 {인지저하원인}로 인한 전반적인 인지저하가 의심되는 상태이심.'))}</textarea></label><button class="primary" id="saveCist">CIST 설정 저장</button></div>`;area.querySelectorAll('[data-score]').forEach(e=>e.oninput=update);area.querySelectorAll('[data-cist-behavior]').forEach(e=>e.onchange=update);area.querySelector('#cistNote').oninput=update;area.querySelector('#cistCause').oninput=update;const sc=area.querySelector('#saveCist');if(sc)sc.onclick=()=>{settings.cist={template:area.querySelector('#cistTemplate').value};save();update()}}else{fields(i).forEach(([f,opts])=>{if(state[i][f]===undefined||(!opts.includes(state[i][f])&&!(i===0&&['식사형태','식사 시 문제점'].includes(f)&&state[i][f]==='')))state[i][f]=(i===0&&['식사형태','식사 시 문제점'].includes(f)?'':opts[0]);if(i===0&&f==='소변상태'){const h=document.createElement('h3');h.textContent='배설 양상';h.className='subsection-heading';area.appendChild(h)}const row=document.createElement('div');row.className='field';row.innerHTML=`<label>${esc(f)}</label><div class="chips">${(i===5&&f==='청력상태'?opts.filter(o=>!o.startsWith('정상(보청기 ')):opts).map(o=>`<label class="chip"><input type="radio" name="field-${i}-${esc(f)}" value="${esc(o)}" ${state[i][f]===o?'checked':''}>${esc(o)}</label>`).join('')}${i===5&&f==='청력상태'?`<div class="hearing-normal"><label class="chip hearing-main"><input type="radio" name="field-${i}-${esc(f)}" value="${esc(state[i][f].startsWith('정상(보청기 ')?state[i][f]:'정상(보청기 미사용)')}" ${state[i][f].startsWith('정상(보청기 ')?'checked':''}>정상</label><span class="hearing-sub">( <label><input type="radio" name="hearing-aid" value="정상(보청기 사용)" ${state[i][f]==='정상(보청기 사용)'?'checked':''}>보청기 사용</label><label><input type="radio" name="hearing-aid" value="정상(보청기 미사용)" ${state[i][f]==='정상(보청기 미사용)'?'checked':''}>보청기 미사용</label> )</span></div>`:''}</div><div class="adminbox ${role==='admin'?'':'hidden'}"><strong>선택지별 판단근거 편집</strong><p class="muted">각 선택지에 출력할 문장을 입력하세요. {기타}로 기타 입력값을, 신체상태에서는 {질환}·{도움사유}로 입력값을 삽입할 수 있습니다. 빈 문구는 출력하지 않습니다.</p>${opts.map(o=>`<label class="admin-label">${esc(o)}<textarea data-phrase="${esc(o)}">${esc(template(i,f,o))}</textarea></label>`).join('')}<button class="primary" data-save>이 항목 문구 저장</button></div>`;if(opts.includes('기타')){
+function draw(){document.body.classList.toggle('admin-mode',role==='admin'&&adminEditing);document.body.classList.toggle('staff-mode',!adminEditing);nav.innerHTML='';panels.innerHTML='';sections.forEach((s,i)=>{const b=document.createElement('button');b.textContent=`${i+1}. ${s.title}`;b.onclick=()=>show(i);nav.appendChild(b);const p=document.createElement('section');p.className='panel';p.id='panel'+i;p.innerHTML=`<h2>${i+1}. ${esc(s.title)}</h2><p class="muted">항목을 선택하면 관리자 지정 문구가 자동 생성됩니다.</p><div id="fields${i}"></div><div class="output"><h3>판단근거 미리보기</h3><div class="result" id="result${i}"></div><div class="field" style="margin-top:12px"><button type="button" data-edit-output>판단근거 문장 직접 수정</button><div data-output-editor hidden style="margin-top:10px"><label>이 어르신의 판단근거 수정 (관리자 기본 문구에는 영향 없음)</label><textarea data-output-text rows="7" style="width:100%;min-height:150px"></textarea><div class="actions"><button type="button" data-reset-output>자동 생성 문구로 되돌리기</button></div></div></div><div class="actions"><button class="primary" data-copy>이 영역 복사</button></div></div>`;panels.appendChild(p);const area=p.querySelector('#fields'+i);if(s.disease){renderDisease(area)}else if(i===6){renderFamily(area)}else if(i===7){renderResources(area)}else if(i===3){renderPhysical(area)}else if(s.cist){area.innerHTML=`<p class="muted">영역별 판정 기준: 지남력 3점 이상, 주의력 2점 이상, 시공간기능 2점, 집행기능 4점 이상, 기억력 6점 이상, 언어기능 3점 이상은 양호 · 0점은 부재 · 그 외는 저하 의심</p><div class="scoregrid">${cistDomains.map(([name,max],j)=>`<label>${name} (0~${max})<input data-score="${j}" type="number" min="0" max="${max}" step="1" placeholder="점수"></label>`).join('')}</div><div class="field"><label>인지저하 원인 (직접 입력)</label><input id="cistCause" type="text" placeholder="예: 치매, 뇌경색"></div><div class="field"><label>문제행동 (1~8번, 해당하는 경우 체크)</label><div class="behavior-list">${cistBehaviors.map((label,j)=>`<label class="behavior-item"><input type="checkbox" data-cist-behavior="${j}"><span>${j+1}. ${esc(label)}</span></label>`).join('')}</div></div><div class="field"><label>추가 관찰 내용</label><textarea id="cistNote" placeholder="필요한 경우에만 입력"></textarea></div><div class="adminbox ${role==='admin'?'':'hidden'}"><strong>CIST 관리자 문구 설정</strong><p class="muted">영역별 점수에 따라 양호·저하 의심·부재로 자동 분류합니다. 사용 가능: {총점}, {영역별점수}, {양호문구}, {저하문구}, {부재문구}, {인지저하원인}, {추가관찰}.</p><label>자동 판단근거 템플릿<textarea id="cistTemplate">${esc(!settings.cist.template||settings.cist.template===cistLegacyTemplate?cistDefaultTemplate:settings.cist.template.replace(/평가 결과 치매로 인한 전반적인 인지저하가 의심되는 상태이심\./g,'평가 결과 {인지저하원인}로 인한 전반적인 인지저하가 의심되는 상태이심.'))}</textarea></label><button class="primary" id="saveCist">CIST 설정 저장</button></div>`;area.querySelectorAll('[data-score]').forEach(e=>e.oninput=update);area.querySelectorAll('[data-cist-behavior]').forEach(e=>e.onchange=update);area.querySelector('#cistNote').oninput=update;area.querySelector('#cistCause').oninput=update;const sc=area.querySelector('#saveCist');if(sc)sc.onclick=()=>{settings.cist={template:area.querySelector('#cistTemplate').value};save();update()}}else{fields(i).forEach(([f,opts])=>{if(state[i][f]===undefined||(!opts.includes(state[i][f])&&!(i===0&&['식사형태','식사 시 문제점'].includes(f)&&state[i][f]==='')))state[i][f]=(i===0&&['식사형태','식사 시 문제점'].includes(f)?'':opts[0]);if(i===0&&f==='소변상태'){const h=document.createElement('h3');h.textContent='배설 양상';h.className='subsection-heading';area.appendChild(h)}const row=document.createElement('div');row.className='field';row.innerHTML=`<label>${esc(f)}</label><div class="chips">${(i===5&&f==='청력상태'?opts.filter(o=>!o.startsWith('정상(보청기 ')):opts).map(o=>`<label class="chip"><input type="radio" name="field-${i}-${esc(f)}" value="${esc(o)}" ${state[i][f]===o?'checked':''}>${esc(o)}</label>`).join('')}${i===5&&f==='청력상태'?`<div class="hearing-normal"><label class="chip hearing-main"><input type="radio" name="field-${i}-${esc(f)}" value="${esc(state[i][f].startsWith('정상(보청기 ')?state[i][f]:'정상(보청기 미사용)')}" ${state[i][f].startsWith('정상(보청기 ')?'checked':''}>정상</label><span class="hearing-sub">( <label><input type="radio" name="hearing-aid" value="정상(보청기 사용)" ${state[i][f]==='정상(보청기 사용)'?'checked':''}>보청기 사용</label><label><input type="radio" name="hearing-aid" value="정상(보청기 미사용)" ${state[i][f]==='정상(보청기 미사용)'?'checked':''}>보청기 미사용</label> )</span></div>`:''}</div><div class="adminbox ${role==='admin'?'':'hidden'}"><strong>선택지별 판단근거 편집</strong><p class="muted">각 선택지에 출력할 문장을 입력하세요. {기타}로 기타 입력값을, 신체상태에서는 {질환}·{도움사유}로 입력값을 삽입할 수 있습니다. 빈 문구는 출력하지 않습니다.</p>${opts.map(o=>`<label class="admin-label">${esc(o)}<textarea data-phrase="${esc(o)}">${esc(template(i,f,o))}</textarea></label>`).join('')}<button class="primary" data-save>이 항목 문구 저장</button></div>`;if(opts.includes('기타')){
  const otherBox=document.createElement('div');otherBox.className='other-input-box';
  const otherLabel=document.createElement('label');otherLabel.textContent=f+' 기타 내용 (직접 입력)';
  const otherInput=document.createElement('input');otherInput.type='text';otherInput.placeholder='기타 선택 시 입력 가능';otherInput.value=state[i]['기타 입력::'+f]||'';
