@@ -10,3 +10,41 @@
 .doc-keywords{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.keyword-item{border:1px solid #dce3ef;padding:12px;border-radius:9px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px}.keyword-item .doc-badge{padding:4px 7px;border-radius:6px;font-weight:700;background:#eff5ff;color:#2966aa}.check-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:0 0 15px}.check-stats>div{border:1px solid #dce4ed;background:#f8fafc;border-radius:10px;padding:14px}.check-stats b{font-size:25px;display:block;margin-top:4px}.check-stats small{color:#62728a}.check-result-table{border-collapse:collapse;width:100%;font-size:12px}.check-result-table th,.check-result-table td{padding:11px 10px;border:1px solid #dce4ed;text-align:left;vertical-align:top;line-height:1.55}.check-result-table th{background:#f1f4f8}.check-result-table td:first-child{min-width:75px}.download-line{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-top:14px}
 @media(max-width:1050px){.cog-grid{grid-template-columns:1fr}.summary-meta{grid-template-columns:repeat(2,1fr)}.doc-keywords{grid-template-columns:1fr}}
 @media(max-width:720px){.check-app{padding:15px 10px 55px}.check-steps{gap:6px}.check-step{min-width:142px;font-size:12px;padding:10px}.check-step.active{padding:9px}.check-panel{padding:13px}.assessment-table{min-width:760px}.reason-table{min-width:660px}.reason-panel{overflow-x:auto}.cog-summary{grid-template-columns:repeat(3,1fr)}.check-stats{grid-template-columns:repeat(2,1fr)}}
+
+/* v3: 원본 근거·실제 선택·사유를 구분한 테이블 */
+.proof-info{background:#f8fafc;color:#4b5f79;border-bottom:1px solid #e2e8f0;padding:10px 14px;font-size:12px;line-height:1.6}
+.evidence-table{min-width:1190px;table-layout:auto}
+.evidence-table th{position:sticky;top:0;z-index:1}
+.evidence-table td{vertical-align:top;font-size:12px;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere}
+.evidence-table .evidence-value{font-weight:700;color:#1e3a5f}
+.evidence-table .source-coordinate{font-size:11px;font-family:ui-monospace,Consolas,monospace;line-height:1.55;overflow-wrap:anywhere}
+
+/* v4 휠체어 수동 확인 */
+.wheelchair-check{display:flex;align-items:center;gap:10px;margin:10px 0 14px;padding:10px 14px;background:#f7faff;border:1px solid #cfdff4;border-radius:9px;font-size:12px;cursor:pointer}.wheelchair-check input{width:17px;height:17px;accent-color:#2674ed;flex-shrink:0}.wheelchair-check b{display:block;font-size:13px;color:#1e3a5f}.wheelchair-check small{display:block;margin-top:3px;color:#64748b;line-height:1.5}
+
+/* 원문 중심 간결 검증표 */
+.evidence-table .source-quote{min-width:250px;max-width:440px;white-space:normal;line-height:1.55}.evidence-table .source-quote b{display:block;color:#475569;font-size:12px;margin-bottom:4px}.evidence-table .source-quote div{white-space:pre-wrap;overflow-wrap:anywhere}.evidence-details{margin-top:7px;font-size:12px;color:#64748b}.evidence-details summary{cursor:pointer;color:#2563eb}.evidence-details div{padding-top:5px;max-width:350px;overflow-wrap:anywhere}.evidence-table td{vertical-align:top}
+
+/* v5: CIST는 원본 참고용, 욕구사정 인지상태 판단근거만 문장별 검토 */
+.needs-cist-review{margin:18px 0;padding:16px;background:#fff;border:1px solid #dce4f0;border-radius:11px}
+.needs-cist-review h3{margin:0 0 9px;color:#1f3a61}
+.cist-source-stats{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px;margin:12px 0}
+.cist-source-stat{padding:9px;border:1px solid #d8e2ed;background:#f8faff;border-radius:7px;text-align:center}
+.cist-source-stat small{display:block;color:#52677e;font-size:11px}.cist-source-stat strong{font-size:15px;display:block;margin-top:4px}
+.needs-review-table{border-collapse:collapse;width:100%;min-width:780px;font-size:12px;line-height:1.6}
+.needs-review-table th,.needs-review-table td{padding:11px 10px;border:1px solid #dce2e9;text-align:left;vertical-align:top}
+.needs-review-table thead th{background:#f3f6fa}.needs-review-table tbody th{background:#f6f8fc}
+.needs-review-table .needs-statement{width:39%;white-space:pre-wrap;overflow-wrap:anywhere}
+.needs-review-table .needs-statement small{display:block;color:#64748b;margin-top:4px;font-size:11px}
+.needs-review-table .needs-red .needs-statement{color:#b91c1c;font-weight:700}
+.needs-review-table .needs-blue .needs-statement{color:#1d4ed8}
+.needs-review-table .needs-green .needs-statement{color:#166534}
+.needs-review-table .needs-red{background:#fff5f5}.needs-review-table .needs-blue{background:#f3f8ff}.needs-review-table .needs-green{background:#f2fbf2}
+.needs-review-hint{margin-top:5px;line-height:1.5}
+@media(max-width:950px){.cist-source-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* 욕구사정: 실제 원본에 가까운 좌측 목차 + 2열 항목표. 판정은 문구만 색상 변경 */
+.needs-form-panel{padding:16px!important}.needs-form-wrap{display:grid;grid-template-columns:145px minmax(0,1fr);gap:9px;border:4px solid #d7c68c;background:#fff;padding:6px;align-items:start}
+.needs-form-nav{display:flex;flex-direction:column;gap:5px;position:sticky;top:14px}.needs-nav-intro{background:#fff8d5;border:1px solid #b7ab7e;color:#68540e;border-radius:5px;padding:10px;font-weight:800;font-size:13px}.needs-nav-intro small{font-size:11px;font-weight:500}.needs-nav-link{text-decoration:none!important;color:white!important;background:#876b08;border-radius:5px;padding:11px 9px;font-size:12px;line-height:1.35;font-weight:650;display:block}.needs-nav-link:hover,.needs-nav-link:focus{background:#a38517;outline:2px solid #e2c864}.needs-nav-count{padding:10px;font-size:11px;border:1px solid #ddd5b6;background:#fffaf0;line-height:1.7}
+.needs-form-two-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;min-width:0}.needs-form-area{border:1px solid #bdb7a6;background:#fff;min-width:0;scroll-margin-top:80px}.needs-form-area-title{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:33px;padding:5px 9px;background:#fffdf7;border-bottom:2px solid #c3b796}.needs-form-area-title strong{font-size:14px;color:#283343}.needs-form-area-title span{font-size:10px;color:#756d5b}.needs-source-table{border-collapse:collapse;width:100%;font-size:11.5px;line-height:1.55}.needs-source-table th,.needs-source-table td{border:1px solid #d0d0d0;padding:8px;vertical-align:middle;overflow-wrap:anywhere;white-space:pre-wrap}.needs-source-table th{width:31%;background:#f1f1f1;color:#263238;text-align:center;font-weight:600}.needs-source-table td{background:#fff}.need-val-cell{display:inline-block;margin-right:9px;padding:3px 1px;vertical-align:top}.need-cell-ref{display:none;color:#64748b;font-size:10px}.needs-source-row:hover .need-cell-ref{display:block}.need-raw-line{margin:2px 0;padding:2px 0;white-space:pre-wrap}.need-raw-line.need-ink-red,.need-ink-red{color:#bd1b24!important;font-weight:750}.need-raw-line.need-ink-blue,.need-ink-blue{color:#1d61be!important;font-weight:650}.need-raw-line.need-ink-green,.need-ink-green{color:#16803b!important}.need-empty,.need-empty-row{color:#94a3b8;font-size:11px}.need-tiny-mark{font-size:10px;border:1px solid currentColor;border-radius:5px;margin-left:7px;padding:1px 4px;white-space:nowrap}.needs-original-judgement{border-top:1px solid #bcbcbc;padding:10px;background:#fff}.needs-original-judgement>b{font-size:12px}.need-judgement{padding:6px 4px;font-size:11.5px;border-bottom:1px dotted #dfdfdf}.need-judgement small{display:block;color:#64748b;font-weight:400;font-size:10px;margin-top:2px}.needs-form-note{padding:9px;color:#64748b;font-size:11px}
+@media(max-width:1100px){.needs-form-two-cols{grid-template-columns:1fr}.needs-form-wrap{grid-template-columns:120px minmax(0,1fr)}}@media(max-width:650px){.needs-form-wrap{display:block}.needs-form-nav{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px}.needs-form-nav .needs-nav-intro,.needs-form-nav .needs-nav-count{grid-column:span 2}}
