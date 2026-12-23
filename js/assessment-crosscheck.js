@@ -1,4 +1,4 @@
-/* 한마음 주간보호센터 - 평가서류 교차 검증 v2
+/* 한마음 주간보호센터 - 평가서류 교차 검증 v3 - 검증근거 명확화
  * 브라우저 내부에서만 처리. 검증 사유는 각 평가표 바로 아래에 표시.
  * 빨강: 근거 있는 불일치 / 파랑: 확인 또는 수정 필요 / 초록: 실제 확인한 선택.
  */
@@ -73,32 +73,200 @@ const norm=v=>String(v??'').replace(/\s+/g,'').replace(/[()[\]·:：/]/g,'').toL
 const tagText=x=>x==='red'?'불일치':x==='green'?'확인 완료':'수정·확인 필요';
 const dateNorm=x=>{const m=String(x).match(/(20\d{2})[.\-/년\s]+(\d{1,2})[.\-/월\s]+(\d{1,2})/);return m?`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`:'';};
 const fileNamePerson=x=>{const m=String(x).match(/_(.+?)_\d{8}(?:\.|_)/);return m?m[1].trim():'';};
-function textRows(wb){const out=[];for(const sn of wb.SheetNames){const ws=wb.Sheets[sn];const data=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false,blankrows:false});data.forEach((r,i)=>{const cells=r.map((v,j)=>({col:j,text:String(v??'').trim()})).filter(o=>o.text);if(cells.length)out.push({sheet:sn,row:i+1,cells,text:cells.map(c=>c.text).join(' | ')});});}return out;}
+/* Excel의 실제 행번호·셀주소를 보존. blankrows:false 인덱스를 원본 행으로 사용하면 잘못된 근거가 생성된다. */
+function textRows(wb){
+ const out=[];
+ for(const sn of wb.SheetNames){
+  const ws=wb.Sheets[sn];if(!ws||!ws['!ref'])continue;
+  const range=XLSX.utils.decode_range(ws['!ref']);
+  for(let row=range.s.r;row<=range.e.r;row++){
+   const cells=[];
+   for(let col=range.s.c;col<=range.e.c;col++){
+    const addr=XLSX.utils.encode_cell({r:row,c:col}),cell=ws[addr];
+    if(!cell||cell.t==='z')continue;
+    const value=cell.w!=null?cell.w:cell.v;
+    const txt=String(value??'').trim();if(!txt)continue;
+    cells.push({col,text:txt,addr,raw:cell.v,formula:cell.f||''});
+   }
+   if(cells.length)out.push({sheet:sn,row:row+1,cells,text:cells.map(c=>c.text).join(' | ')});
+  }
+ }
+ return out;
+}
+
 async function importFile(type,f){if(!f){delete state.docs[type];delete state.errors[type];return;}if(!/\.xlsx?$/i.test(f.name))throw Error('xls 또는 xlsx 형식만 올릴 수 있습니다.');if(!window.XLSX)throw Error('엑셀 분석 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요.');const buf=await f.arrayBuffer();const wb=XLSX.read(buf,{type:'array',cellDates:false,cellStyles:true});const rows=textRows(wb);if(!rows.length)throw Error('읽을 수 있는 데이터가 없습니다.');state.docs[type]={type,name:TYPE.find(x=>x[0]===type)[1],fileName:f.name,person:fileNamePerson(f.name),rows,sheets:wb.SheetNames,content:rows.map(r=>r.text).join('\n')};delete state.errors[type];state.chosen[type]&&(state.chosen[type]={});if(type==='cog')state.cogDetail={};}
-const showDate=doc=>{if(!doc)return '';const matches=[];for(const r of doc.rows){if(!/평가일|작성일|검사일|작성일자/.test(r.text))continue;for(const d of r.text.match(/20\d{2}[.\-/년\s]+\d{1,2}[.\-/월\s]+\d{1,2}/g)||[]){const n=dateNorm(d);if(n)matches.push(n);}}const fn=String(doc.fileName).match(/_(20\d{2})(\d{2})(\d{2})\.xlsx?$/i);return matches[0]||(fn?`${fn[1]}-${fn[2]}-${fn[3]}`:'')||dateNorm(doc.fileName)||'';};
-const scoreCand=(doc,kind)=>{if(!doc)return null;const kw={fall:/합계점수|낙상위험도\s*총점|낙상.*합계/,sore:/합계점수|욕창위험도\s*총점|욕창.*합계/,cog:/총점|총\s*점|합계점수/}[kind];const max=kind==='fall'?28:kind==='sore'?23:30;let choices=[];for(const r of doc.rows){if(!kw.test(r.text))continue;const nums=[];for(const c of r.cells){const m=c.text.match(/(?:^|\D)(\d{1,2})\s*점(?:$|\D)/);if(m&&+m[1]<=max)nums.push(+m[1]);const m2=c.text.trim().match(/^(\d{1,2})$/);if(m2&&+m2[1]<=max)nums.push(+m2[1]);}
-const last=r.cells.slice(-2).map(c=>c.text).join(' ');const match=last.match(/(?:^|\D)(\d{1,2})\s*점?(?:$|\s)/);if(match&&+match[1]<=max)choices.push({value:+match[1],sheet:r.sheet,row:r.row,evidence:r.text.slice(0,130),strong:true});else if(nums.length===1)choices.push({value:nums[0],sheet:r.sheet,row:r.row,evidence:r.text.slice(0,130),strong:false});}
-const strong=choices.filter(c=>c.strong);const uniq=strong.length?[...new Set(strong.map(c=>c.value))]:[...new Set(choices.map(c=>c.value))];if(uniq.length===1)return (strong.length?strong:choices)[0];return null;};
-function rowScoreCandidates(doc,kind,rowDef){if(!doc)return null;const name=norm(rowDef.name);const rows=doc.rows.filter(r=>norm(r.text).includes(name));const max=kind==='fall'?4:(rowDef.id==='friction'?3:4);const candidates=[];for(const r of rows){const c=r.cells;const tail=c.slice(-2);for(const t of tail){const n=t.text.match(/^(\d)\s*점?$/);if(n&&+n[1]<=max)candidates.push({score:+n[1],evidence:`${r.sheet} ${r.row}행`,text:r.text});}}
-if(candidates.length===1)return candidates[0];
-return null;}
-function cistScoreCandidates(doc,def){if(!doc)return null;const patterns={orient:/지남력/,attention:/주의력/,spatial:/시공간/,executive:/집행기능/,memory:/기억력/,language:/언어기능/};const re=patterns[def.id];for(const r of doc.rows.slice().reverse()){if(!re.test(r.text))continue;const joined=r.text;let m=joined.match(new RegExp('(\\d{1,2})\\s*[/／]\\s*'+def.max+'(?:\\D|$)'));if(m&&+m[1]<=def.max)return {score:+m[1],evidence:`${r.sheet} ${r.row}행`};if(r.cells.length===2){m=r.cells[1].text.match(/^\s*(\d{1,2})\s*$/);if(m&&+m[1]<=def.max)return {score:+m[1],evidence:`${r.sheet} ${r.row}행`};}}
-return null;}
+/* 작성일/평가일 바로 다음 셀만 읽음. 급여개시일을 평가일로 오인하던 문제 방지. */
+function dateLabeled(doc,pattern){
+ if(!doc)return null;
+ for(const row of doc.rows){
+  for(let i=0;i<row.cells.length;i++){
+   const cell=row.cells[i],text=cell.text;
+   if(!pattern.test(text))continue;
+   const direct=dateNorm(text);
+   if(direct)return {value:direct,evidence:sourceCellLabel(row,cell)};
+   const next=row.cells[i+1];
+   if(next){const found=dateNorm(next.text);if(found)return {value:found,evidence:sourceCellLabel(row,next)};}
+  }
+ }
+ return null;
+}
+function showDate(doc){
+ if(!doc)return '';
+ const found=dateLabeled(doc,/^(?:작성일자|작성일|검사일(?:\s*\(작성일\))?|평가일)(?:\s|:|：|\(|$)/);
+ if(found)return found.value;
+ const fn=String(doc.fileName).match(/_(20\d{2})(\d{2})(\d{2})\.xlsx?$/i);
+ return fn?`${fn[1]}-${fn[2]}-${fn[3]}`:dateNorm(doc.fileName)||'';
+}
+function ageVerification(doc){
+ if(!doc)return null;
+ let born=null;
+ for(const row of doc.rows){
+  for(let i=0;i<row.cells.length;i++){
+   if(!/생년월일|생년|생일/.test(row.cells[i].text))continue;
+   const cells=[row.cells[i],row.cells[i+1]].filter(Boolean);
+   for(const c of cells){
+    const birthMatch=String(c.text).match(/((?:18|19|20)\d{2})[.\-/년\s]+(\d{1,2})[.\-/월\s]+(\d{1,2})/);const d=birthMatch?`${birthMatch[1]}-${birthMatch[2].padStart(2,'0')}-${birthMatch[3].padStart(2,'0')}`:'';if(d&&Number(d.slice(0,4))<2005){born={date:d,evidence:sourceCellLabel(row,c)};break;}
+   }
+   if(born)break;
+  }
+  if(born)break;
+ }
+ const date=showDate(doc);if(!born||!date)return null;
+ const b=new Date(born.date+'T12:00:00Z'),e=new Date(date+'T12:00:00Z');
+ if(isNaN(+b)||isNaN(+e)||b>e)return null;
+ let age=e.getUTCFullYear()-b.getUTCFullYear();
+ if(e.getUTCMonth()<b.getUTCMonth()||(e.getUTCMonth()===b.getUTCMonth()&&e.getUTCDate()<b.getUTCDate()))age--;
+ const expected=age>=80?3:age>=70?2:age>=60?1:0;
+ return {age,expected,birth:born.date,date,birthEvidence:born.evidence,dateEvidence:dateLabeled(doc,/^(작성일|검사일|평가일|작성일자)/)?.evidence||'파일명 평가일'};
+}
+/* 확실한 표 셀값만 점수 후보로 사용. 기준 문구나 표 머릿행의 숫자는 점수로 확정하지 않음. */
+function pointValue(text,max){
+ const m=String(text??'').trim().match(/^(\d{1,2})(?:\s*점)?$/);
+ return m&&Number(m[1])<=max?Number(m[1]):null;
+}
+function totalValue(text,max){const m=String(text??'').trim().match(/^(\d{1,2})\s*점(?:\s|$)/);return m&&+m[1]<=max?+m[1]:pointValue(text,max);}
+function cellRef(r,c){return c?`${r.sheet}!${c.addr}`:`${r.sheet}!${r.row}행`;}
+function sourceCellLabel(r,c){return c?`${cellRef(r,c)} = “${c.text.slice(0,70)}”`:`${r.sheet} ${r.row}행`;}
+function rowAnchor(doc,name){
+ if(!doc)return null;
+ const needle=norm(name);
+ return doc.rows.find(r=>r.cells.some(c=>norm(c.text)===needle)) ||
+ doc.rows.find(r=>r.cells.some(c=>norm(c.text).includes(needle)&&needle.length>=4)) || null;
+}
+function rowScoreCandidates(doc,kind,rowDef){
+ if(!doc)return null;
+ const needle=norm(rowDef.name),max=kind==='fall'?4:rowDef.id==='friction'?3:4;
+ const rows=doc.rows.filter(r=>r.cells.some(c=>norm(c.text)===needle));
+ const candidates=[];
+ for(const r of rows){
+  const label=r.cells.find(c=>norm(c.text)===needle);
+  /* 가장 오른쪽의 점수 셀을 검사하되, 라벨과 동일 열/왼쪽 값은 배제 */
+  const numeric=r.cells.filter(c=>c.col>label.col&&pointValue(c.text,max)!=null);
+  if(!numeric.length)continue;
+  const cell=numeric[numeric.length-1];
+  candidates.push({score:pointValue(cell.text,max),evidence:sourceCellLabel(r,cell),cell:cell.addr,sheet:r.sheet,row:r.row,raw:cell.text,labelCell:label.addr,excerpt:r.text.slice(0,180),confidence:'candidate'});
+ }
+ /* 점수가 여러 개이거나 서로 다른 원본 행에서 추출됐다면 하나를 택해 확정하지 않음 */
+ if(candidates.length!==1)return null;
+ return candidates[0];
+}
+function cistScoreCandidates(doc,def){
+ if(!doc)return null;
+ const patterns={orient:/지남력/,attention:/주의력/,spatial:/시공간/,executive:/집행기능/,memory:/기억력/,language:/언어기능/};
+ const re=patterns[def.id];if(!re)return null;
+ const candidates=[];
+ for(const r of doc.rows){
+  if(!re.test(r.text))continue;
+  for(const c of r.cells){
+   const m=String(c.text).match(new RegExp('(?:^|\\D)(\\d{1,2})\\s*[/／]\\s*'+def.max+'(?:\\D|$)'));
+   if(m&&+m[1]<=def.max)candidates.push({score:+m[1],sheet:r.sheet,row:r.row,cell:c.addr,raw:c.text,evidence:sourceCellLabel(r,c),confidence:'candidate'});
+  }
+ }
+ /* 중복이더라도 동일 점수 후보가 단 하나의 셀에서만 잡히는 경우에만 채택 */
+ if(candidates.length===1)return candidates[0];
+ return null;
+}
+function scoreCand(doc,kind){
+ if(!doc)return null;
+ const kw={fall:/합계점수|낙상위험도\s*총점|낙상.*합계/,sore:/합계점수|욕창위험도\s*총점|욕창.*합계/,cog:/총점|총\s*점|합계점수/}[kind];
+ const max=kind==='fall'?28:kind==='sore'?23:30;
+ const list=[];
+ for(const r of doc.rows){
+  const label=r.cells.find(c=>kw.test(c.text));if(!label)continue;
+  const after=r.cells.filter(c=>c.col>label.col&&totalValue(c.text,max)!=null);
+  if(!after.length)continue;
+  const cell=after[after.length-1];
+  list.push({value:totalValue(cell.text,max),sheet:r.sheet,row:r.row,cell:cell.addr,raw:cell.text,evidence:sourceCellLabel(r,cell)});
+ }
+ return list.length===1?list[0]:null;
+}
+function scoreDescription(kind,row,score){
+ if(score==null)return '선택 미확인';
+ if(kind==='fall')return row.values[4-score]||'기준 선택지 없음';
+ if(kind==='sore')return row.values[score-1]?.[0]||'기준 선택지 없음';
+ return `${score}/${row.max}점 (CIST 영역 점수)`;
+}
+function rowSourceLabel(doc,row){
+ const r=rowAnchor(doc,row.name);if(!r)return '원본에서 항목명 셀을 찾지 못함';
+ const c=r.cells.find(x=>norm(x.text)===norm(row.name))||r.cells[0];
+ return `항목명: ${sourceCellLabel(r,c)}`;
+}
+
 function getSelection(kind,row){const v=state.chosen[kind]?.[row.id];if(v!=null)return v;const doc=state.docs[kind];const source=kind==='cog'?cistScoreCandidates(doc,row):rowScoreCandidates(doc,kind,row);return source?{score:source.score,confirmed:false,source:true}:null;}
-function actualRowState(kind,row){const v=getSelection(kind,row);if(v==null)return 'blue';const origin=kind==='cog'?cistScoreCandidates(state.docs[kind],row):rowScoreCandidates(state.docs[kind],kind,row);if(v.confirmed&&origin&&origin.score!==v.score)return 'red';return v.confirmed?'green':'blue';}
-function assessmentReasons(kind){const doc=state.docs[kind];const rows=kind==='fall'?FALL:kind==='sore'?SORE:COG;let res=[];if(!doc)res.push({status:'blue',key:'file',title:'평가서류 업로드',reason:'해당 평가서류가 없습니다. 1단계에서 원본 엑셀을 업로드해 주세요.',ref:'1단계 업로드'});
-for(const row of rows){const chosen=getSelection(kind,row),origin=kind==='cog'?cistScoreCandidates(doc,row):rowScoreCandidates(doc,kind,row),status=actualRowState(kind,row);let reason='';if(!chosen)reason='원본에서 선택 점수를 확정하지 못했습니다. 원본을 확인한 뒤 해당 칸을 클릭하여 선택해 주세요.';
-else if(status==='red')reason=`원본 점수 후보 ${origin.score}점과 현재 선택 ${chosen.score}점이 다릅니다. 원본 평가지를 다시 확인해 주세요.`;
-else if(status==='green')reason=`${chosen.score}점 선택을 담당자가 확인했습니다${origin?` (원본 점수 후보: ${origin.score}점)` : ''}.`;
-else reason=`원본에서 ${chosen.score}점 후보가 추출되었습니다. 정확한 선택값인지 확인 후 같은 칸을 클릭해 주세요.`;
-res.push({status,key:row.id,title:row.name,reason,ref:origin?.evidence||'원본 선택점수 미확정'});}
-const orig=scoreCand(doc,kind);const confirmed=rows.every(r=>getSelection(kind,r)?.confirmed);const any=rows.every(r=>getSelection(kind,r)!=null);const total=rows.reduce((sum,r)=>sum+(getSelection(kind,r)?.score??0),0);if(orig&&any&&orig.value!==total)res.push({status:confirmed?'red':'blue',key:'total',title:'합계점수',reason:`원본 합계점수 ${orig.value}점과 화면에서 선택된 항목 합계 ${total}점이 다릅니다. 항목별 선택 또는 합계 기재를 확인해 주세요.`,ref:`${orig.sheet} ${orig.row}행`});
-else if(orig&&any&&orig.value===total)res.push({status:confirmed?'green':'blue',key:'total',title:'합계점수',reason:`원본 합계 ${orig.value}점과 항목 합계 ${total}점이 일치합니다${confirmed?' (담당자 확인 완료)':' (항목별 확인 필요)'}.`,ref:`${orig.sheet} ${orig.row}행`});
-else if(!orig&&doc)res.push({status:'blue',key:'total',title:'원본 합계점수',reason:'엑셀에서 최종 합계점수를 명확하게 찾지 못했습니다. 원본 표 하단의 합계점수를 직접 비교해 주세요.',ref:'자동 추출 미확정'});
-return res;}
+function actualRowState(kind,row){
+ const current=getSelection(kind,row);
+ const ageCheck=(kind==='fall'&&row.id==='age')?ageVerification(state.docs.fall):null;
+ const origin=kind==='cog'?cistScoreCandidates(state.docs[kind],row):rowScoreCandidates(state.docs[kind],kind,row);
+ if(!origin)return 'blue'; // 자동 추출 근거가 없으면 초록(검증 완료) 처리하지 않음.
+ if(ageCheck){if(current?.confirmed&&current.score!==origin.score)return 'red';return origin.score===ageCheck.expected?'green':'red';}
+ if(!current?.confirmed)return 'blue';
+ return origin.score===current.score?'green':'red';
+}
+function assessmentReasons(kind){
+ const doc=state.docs[kind],rows=kind==='fall'?FALL:kind==='sore'?SORE:COG;
+ const res=[];
+ if(!doc)res.push({status:'blue',key:'file',title:'평가서류 업로드',original:'원본 없음',current:'비교 불가',reason:'1단계에서 원본 엑셀 파일을 업로드해야 점수와 선택지를 비교할 수 있습니다.',ref:'업로드 전'});
+ for(const row of rows){
+  const origin=kind==='cog'?cistScoreCandidates(doc,row):rowScoreCandidates(doc,kind,row);
+  const chosen=getSelection(kind,row),status=actualRowState(kind,row);
+  const standard=origin?scoreDescription(kind,row,origin.score):'';
+  const original=origin?`${origin.score}점 · ${standard}`:'원본 점수 미확정';
+  const current=chosen?`${chosen.score}점 · ${scoreDescription(kind,row,chosen.score)}${chosen.confirmed?' (직접 선택)':' (자동 후보)'}`:'미선택';
+  let reason='';
+  if(!doc)reason='원본 미업로드로 비교할 수 없습니다.';
+  else if(!origin&&chosen?.confirmed)reason='화면에서 점수를 직접 선택했지만 원본 점수 셀을 특정하지 못했습니다. 원본의 해당 항목 체크 표시와 점수를 대조해야 합니다.';
+  else if(!origin)reason='원본에서 이 항목의 점수 셀을 단일하게 식별하지 못했습니다. 원본의 선택 표시를 확인하고 평가표에서 점수를 선택해 주세요.';
+  else if(!chosen?.confirmed)reason=`원본 점수 셀에는 ${origin.score}점으로 표시됩니다. 기준 선택지는 “${standard}”입니다. 원본의 체크 표시와 일치하는지 확인한 뒤 해당 칸을 클릭해 주세요.`;
+  else if(origin.score!==chosen.score)reason=`원본 점수 셀 ${origin.score}점(“${standard}”)과 화면 선택 ${chosen.score}점(“${scoreDescription(kind,row,chosen.score)}”)이 다릅니다. 원본 체크 여부를 다시 확인하고 올바른 칸을 선택해 주세요.`;
+  else reason=`원본 점수 셀 ${origin.score}점과 담당자가 선택한 ${chosen.score}점이 일치합니다. 기준 선택지: “${standard}”.`;
+  const ageCheck=(kind==='fall'&&row.id==='age')?ageVerification(doc):null;
+  if(ageCheck){
+   const detail=`생년월일 ${ageCheck.birth}, 평가일 ${ageCheck.date} 기준 만 ${ageCheck.age}세이므로 연령 항목 기준은 ${ageCheck.expected}점(“${scoreDescription('fall',row,ageCheck.expected)}”)입니다.`;
+   reason=origin?`${detail} 원본 점수 셀은 ${origin.score}점입니다.${origin.score===ageCheck.expected?' 연령·점수가 일치합니다.':' 연령에 맞는 점수와 다릅니다. 원본 기록을 수정해야 합니다.'}${chosen?.confirmed&&chosen.score!==origin.score?' 화면 선택값도 원본과 달라 재확인이 필요합니다.':''}`:`${detail} 원본 연령 점수 셀은 식별되지 않았으므로 선택한 점수를 확인해 주세요.`;
+  }
+  const ref=origin?origin.evidence:rowSourceLabel(doc,row);
+  const detailRef=ageCheck?`${ref} / 생년월일: ${ageCheck.birthEvidence} / 평가일: ${ageCheck.dateEvidence}`:ref;
+  res.push({status,key:row.id,title:row.name,original,current,reason,ref:detailRef});
+ }
+ const orig=scoreCand(doc,kind),confirmed=rows.every(r=>getSelection(kind,r)?.confirmed),any=rows.every(r=>getSelection(kind,r)!=null);
+ const total=rows.reduce((sum,r)=>sum+(getSelection(kind,r)?.score??0),0);
+ if(orig&&any){
+  const mismatch=orig.value!==total;
+  res.push({status:!confirmed?'blue':mismatch?'red':'green',key:'total',title:'합계점수',
+   original:`${orig.value}점 (원본 합계)`,current:`${total}점 (항목별 합산)`,
+   reason:mismatch?`원본 합계 ${orig.value}점과 현재 선택한 ${rows.length}개 항목 합계 ${total}점이 ${Math.abs(orig.value-total)}점 차이납니다. 점수 선택과 합계 셀을 확인해 주세요.`:`원본 합계 ${orig.value}점과 현재 항목 합산 ${total}점이 일치합니다.${confirmed?' 담당자가 항목별 선택을 확인했습니다.':' 항목별 점수를 직접 확인해야 합니다.'}`,
+   ref:orig.evidence});
+ }else if(doc)res.push({status:'blue',key:'total',title:'합계점수',original:orig?`${orig.value}점`:'원본 합계 미추출',current:any?`${total}점`:'항목 미확정',reason:orig?'원본 합계점수는 확인되지만 항목별 선택이 끝나지 않아 합계 비교를 보류합니다.':'합계점수 셀을 하나로 특정하지 못했습니다. 원본 합계와 항목별 선택을 확인해 주세요.',ref:orig?.evidence||'원본 합계 위치 미확정'});
+ return res;
+}
+function detailEvidenceTable(kind,arr){
+ const counts={red:0,blue:0,green:0};arr.forEach(x=>counts[x.status]++);
+ return `<div class="reason-panel" id="reason-${kind}"><div class="reason-title"><b>검증 사유 및 수정 안내</b><span>불일치 ${counts.red} · 확인 필요 ${counts.blue} · 확인 완료 ${counts.green}</span></div><div class="proof-info">※ 원본 점수는 엑셀에서 추출한 셀값이며, 선택지 설명은 프로그램 평가표 기준입니다. 체크 표시를 직접 확인한 결과는 아닙니다. 연령처럼 생년월일로 계산 가능한 항목만 자동 교차 검증합니다.</div><div style="overflow-x:auto"><table class="reason-table evidence-table"><thead><tr><th style="width:120px">판정</th><th style="width:110px">평가 항목</th><th style="min-width:155px">원본 점수 · 기준 선택지</th><th style="min-width:145px">현재 화면 선택</th><th style="min-width:290px">불일치 사유 · 확인할 내용</th><th style="min-width:175px">원본 엑셀 근거</th></tr></thead><tbody>${arr.map(r=>`<tr class="reason-${r.status}"><td>${labelStatus(r.status)}</td><td><button type="button" class="reason-link" data-focus="${esc(kind)}:${esc(r.key)}">${esc(r.title)}</button></td><td class="evidence-value">${esc(r.original||'—')}</td><td>${esc(r.current||'—')}</td><td>${esc(r.reason)}</td><td><span class="source-coordinate">${esc(r.ref||'—')}</span></td></tr>`).join('')}</tbody></table></div><div class="reason-note-wrap"><label for="note-${kind}">추가 검토 사유 / 수정 사항 메모 (직접 입력)</label><textarea id="note-${kind}" data-note="${kind}" placeholder="예: 원본 평가표에서 3점(80세 이상) 체크 확인. 현재 선택과 일치함.">${esc(state.notes[kind]||'')}</textarea></div></div>`;
+}
 function labelStatus(s){return `<span class="reason-tag">${tagText(s)}</span>`;}
-function renderReasons(kind){const arr=assessmentReasons(kind);const count={red:0,blue:0,green:0};arr.forEach(v=>count[v.status]++);return `<div class="reason-panel" id="reason-${kind}"><div class="reason-title"><b>검증 사유 및 수정 안내</b><span>불일치 ${count.red} · 확인 필요 ${count.blue} · 확인 완료 ${count.green}</span></div><div style="overflow-x:auto"><table class="reason-table"><thead><tr><th style="width:130px">판정</th><th style="width:150px">평가 항목</th><th>사유 및 수정할 내용</th><th style="width:145px">근거</th></tr></thead><tbody>${arr.map(r=>`<tr class="reason-${r.status}"><td>${labelStatus(r.status)}</td><td><button type="button" class="reason-link" data-focus="${esc(kind)}:${esc(r.key)}">${esc(r.title)}</button></td><td>${esc(r.reason)}</td><td>${esc(r.ref)}</td></tr>`).join('')}</tbody></table></div><div class="reason-note-wrap"><label for="note-${kind}">추가 검토 사유 / 수정 사항 메모 (직접 입력)</label><textarea id="note-${kind}" data-note="${kind}" placeholder="예: 원본 평가지 확인 후 선택값 수정, 보호자 상담 내용 반영 등">${esc(state.notes[kind]||'')}</textarea></div></div>`;}
-function header(kind,title){const doc=state.docs[kind];const dt=showDate(doc);return `<div class="panel-top"><div><h2>${title}</h2><p class="check-muted">${doc?`원본 파일: ${esc(doc.fileName)}`:'1단계에서 해당 파일을 올리면 원본 점수 후보를 확인할 수 있습니다.'}</p></div><div class="button-row"><button class="ghost-btn" data-step="0">파일 변경</button><button class="outline-btn" data-confirm-all="${kind}">선택값 전체 확인</button></div></div><div class="summary-meta"><div><b>수급자명</b><strong>${esc(doc?.person||'미확인')}</strong></div><div><b>작성·평가일</b><strong>${esc(dt||'미추출')}</strong></div><div><b>원본 합계점수</b><strong>${scoreCand(doc,kind)?.value!=null?scoreCand(doc,kind).value+'점':'확인 필요'}</strong></div><div><b>검증 기준</b><strong>${kind==='fall'?'Huhn 낙상위험도':kind==='sore'?'Braden 욕창위험도':'CIST / 30점'}</strong></div></div>`;}
+function renderReasons(kind){return detailEvidenceTable(kind,assessmentReasons(kind));}
+
+function header(kind,title){const doc=state.docs[kind];const dt=showDate(doc);return `<div class="panel-top"><div><h2>${title}</h2><p class="check-muted">${doc?`원본 파일: ${esc(doc.fileName)}`:'1단계에서 해당 파일을 올리면 원본 점수 후보를 확인할 수 있습니다.'}</p></div><div class="button-row"><button class="ghost-btn" data-step="0">파일 변경</button><span class="check-muted">원본을 보면서 항목별로 선택해 확인해 주세요.</span></div></div><div class="summary-meta"><div><b>수급자명</b><strong>${esc(doc?.person||'미확인')}</strong></div><div><b>작성·평가일</b><strong>${esc(dt||'미추출')}</strong></div><div><b>원본 합계점수</b><strong>${scoreCand(doc,kind)?.value!=null?scoreCand(doc,kind).value+'점':'확인 필요'}</strong></div><div><b>검증 기준</b><strong>${kind==='fall'?'Huhn 낙상위험도':kind==='sore'?'Braden 욕창위험도':'CIST / 30점'}</strong></div></div>`;}
 function fallRisk(n){if(n==null)return '항목별 선택값 확인 필요';return n<=4?'낙상위험 낮음':n<=10?'낙상위험 높음':'낙상위험 아주 높음';}
 function soreRisk(n){if(n==null)return '항목별 선택값 확인 필요';return n>=19?'위험없음':n>=15?'약간의 위험 있음':n>=13?'중간 정도의 위험 있음':n>=10?'위험이 높음':'위험이 매우 높음';}
 function tableFall(){const doc=state.docs.fall,vals=FALL.map(r=>getSelection('fall',r));const done=vals.every(v=>v!=null),score=done?vals.reduce((a,v)=>a+v.score,0):null;const col=n=>`<th>${n}점</th>`;return `<section class="check-panel" id="panel-fall">${header('fall','낙상위험도 평가')}<p class="check-muted">표의 항목을 클릭하면 선택값으로 기록됩니다. 원본 엑셀을 확인하고 직접 선택한 항목은 초록색으로 표시됩니다.</p><div class="assessment-scroll"><table class="assessment-table"><thead><tr><th>구분</th>${[4,3,2,1,0].map(col).join('')}<th class="score-col">점수</th></tr></thead><tbody>${FALL.map((r,i)=>{const v=vals[i],status=actualRowState('fall',r);return `<tr id="row-fall-${r.id}"><th class="row-label">${r.name}</th>${r.values.map((t,j)=>{const n=4-j;const selected=v?.score===n;return `<td ${t!=null?`role="button" tabindex="0" data-choose="fall:${r.id}:${n}"`:''} class="opt ${t==null?'unavailable':''} ${selected?'selected c-'+status:''}" title="${t!=null?'눌러 선택값 확인':''}">${t==null?'×':esc(t)}</td>`;}).join('')}<td class="score-val state-${status}">${v?v.score+'점':'확인'}</td></tr>`;}).join('')}<tr id="row-fall-total" class="total-row"><th>합계점수</th><td colspan="5">4점 이하: 낙상위험 낮음 / 5~10점: 낙상위험 높음 / 11점 이상: 낙상위험 아주 높음</td><td style="text-align:center"><span class="total-number">${score==null?'—':score+'점'}</span><br><span class="result-risk">${fallRisk(score)}</span></td></tr></tbody></table></div>${renderReasons('fall')}</section>`;}
@@ -117,15 +285,14 @@ function allReasons(){return [...['fall','sore','cog'].flatMap(kind=>assessmentR
 function crossMeta(){const docs=Object.values(state.docs),arr=[];const names=[...new Set(docs.map(d=>norm(d.person)).filter(Boolean))];if(names.length>1)arr.push({status:'red',doc:'공통',title:'서류의 수급자명이 서로 다름',reason:docs.map(d=>`${d.name}: ${d.person||'미확인'}`).join(' / '),ref:'각 파일명'});else if(docs.length>1&&names.length===1)arr.push({status:'green',doc:'공통',title:'파일명 수급자명 일치',reason:`${docs.length}개 업로드 파일명에서 ${docs[0]?.person||''} 확인.`,ref:'각 파일명'});
 const dates=docs.map(d=>({name:d.name,date:showDate(d)})).filter(d=>d.date);if(new Set(dates.map(d=>d.date)).size>1)arr.push({status:'blue',doc:'공통',title:'작성·평가일 확인',reason:'서류별 날짜가 다릅니다. 재사정·재평가일에 따라 정상일 수 있으므로 일정과 적용기간을 확인하세요.',ref:dates.map(d=>`${d.name} ${d.date}`).join(' / ')});return arr;}
 function statsHTML(all){const n={red:0,blue:0,green:0};all.forEach(x=>n[x.status]++);return `<div class="check-stats"><div><small>업로드한 서류</small><b>${Object.keys(state.docs).length} / 5</b></div><div><small>불일치</small><b style="color:#b91c1c">${n.red}</b></div><div><small>수정·확인 필요</small><b style="color:#2563eb">${n.blue}</b></div><div><small>선택값 확인</small><b style="color:#15803d">${n.green}</b></div></div>`;}
-function summary(){const results=[...crossMeta(),...allReasons()];return `<section class="check-panel"><div class="panel-top"><div><h2>종합 검증 결과</h2><p class="check-muted">각 평가표 바로 아래의 사유를 모아서 보여줍니다. 수정이 필요한 원본 파일을 확인한 뒤 검토 내용을 기록하세요.</p></div><button type="button" class="check-btn" id="downloadCSV">검증 결과 CSV 다운로드</button></div>${statsHTML(results)}<div style="overflow-x:auto"><table class="check-result-table"><thead><tr><th>판정</th><th>서류</th><th>항목</th><th>검증 사유</th><th>근거</th></tr></thead><tbody>${results.map(r=>`<tr class="reason-${r.status}"><td>${labelStatus(r.status)}</td><td>${esc(r.doc)}</td><td>${esc(r.title)}</td><td>${esc(r.reason)}</td><td>${esc(r.ref)}</td></tr>`).join('')}</tbody></table></div><div class="download-line"><span class="check-muted">※ 원본과 자동 추출이 다른 경우 실제 평가기록을 우선하여 확인하세요. 파란색은 자동으로 오류 확정한 항목이 아닙니다.</span></div></section>`;}
+function summary(){const results=[...crossMeta(),...allReasons()];return `<section class="check-panel"><div class="panel-top"><div><h2>종합 검증 결과</h2><p class="check-muted">각 평가표 바로 아래의 사유를 모아서 보여줍니다. 수정이 필요한 원본 파일을 확인한 뒤 검토 내용을 기록하세요.</p></div><button type="button" class="check-btn" id="downloadCSV">검증 결과 CSV 다운로드</button></div>${statsHTML(results)}<div style="overflow-x:auto"><table class="check-result-table"><thead><tr><th>판정</th><th>서류</th><th>항목</th><th>원본 점수·기준 선택지</th><th>화면 선택</th><th>검증 사유</th><th>원본 셀</th></tr></thead><tbody>${results.map(r=>`<tr class="reason-${r.status}"><td>${labelStatus(r.status)}</td><td>${esc(r.doc)}</td><td>${esc(r.title)}</td><td>${esc(r.original||'—')}</td><td>${esc(r.current||'—')}</td><td>${esc(r.reason)}</td><td>${esc(r.ref)}</td></tr>`).join('')}</tbody></table></div><div class="download-line"><span class="check-muted">※ 원본과 자동 추출이 다른 경우 실제 평가기록을 우선하여 확인하세요. 파란색은 자동으로 오류 확정한 항목이 아닙니다.</span></div></section>`;}
 function uploads(){return `<section class="check-panel"><div class="panel-top"><div><h2>① 평가서류 업로드</h2><p class="check-muted">서류 5종을 각각 업로드합니다. 파일 분석은 현재 브라우저에서만 이루어지며 서버에 전송하지 않습니다.</p></div><button class="ghost-btn" id="resetAll">전체 초기화</button></div><div class="upload-grid">${TYPE.map(([kind,title],i)=>{const doc=state.docs[kind],error=state.errors[kind];return `<label class="upload-card ${doc?'upload-ok':error?'upload-error':''}"><b>${i+1}. ${title}</b><input type="file" accept=".xls,.xlsx" data-upload="${kind}" aria-label="${title} 업로드"><span class="file-state">${doc?'✓ '+esc(doc.fileName):error?'⚠ '+esc(error):'파일을 선택해 주세요.'}</span></label>`;}).join('')}</div><p class="check-muted" style="margin-top:15px">.xls / .xlsx 지원 · 평가표의 점수를 자동 추출하지 못한 항목은 파란색으로 표시하고 담당자가 직접 확인하도록 했습니다.</p><div class="button-row"><button type="button" class="check-btn" data-step="1">낙상 평가표 확인</button><button type="button" class="ghost-btn" data-step="6">종합 결과 바로 보기</button></div></section>`;}
 function currentBody(){switch(state.step){case 0:return uploads();case 1:return tableFall();case 2:return tableSore();case 3:return tableCog();case 4:return simpleDoc('needs','욕구사정 평가지');case 5:return simpleDoc('plan','장기요양급여 제공계획서');default:return summary();}}
 function render(){ $('checkSteps').innerHTML=STEPS.map((name,i)=>{const key=({1:'fall',2:'sore',3:'cog',4:'needs',5:'plan'})[i];const doc=key?state.docs[key]:null;return `<button type="button" data-step="${i}" class="check-step ${state.step===i?'active':''}" ${state.step===i?'aria-current="step"':''}><span class="n">${i+1}</span><span class="name">${name}${doc?'<span class="mini" style="display:block">파일 등록됨</span>':''}</span></button>`}).join('');$('stepBody').innerHTML=currentBody();$('stepPosition').textContent=`${state.step+1} / ${STEPS.length}단계`;$('prevStep').disabled=state.step===0;$('nextStep').disabled=state.step===STEPS.length-1;$('nextStep').textContent=state.step===5?'종합 결과 보기':'다음 단계';}
 function goStep(n){if(!Number.isInteger(n)||n<0||n>=STEPS.length)return;state.step=n;render();const pane=$('checkSteps');if(pane)pane.querySelector('.active')?.scrollIntoView({inline:'nearest',block:'nearest'});$('stepBody')?.scrollIntoView({behavior:'smooth',block:'start'});}
 function setScore(kind,id,score){const list=kind==='fall'?FALL:kind==='sore'?SORE:COG;const row=list.find(x=>x.id===id);if(!row)return;const max=kind==='cog'?row.max:kind==='fall'?4:4;if(score<0||score>max)return;if(kind==='fall'&&row.values[4-score]==null)return;if(kind==='sore'&&!row.values[score-1])return;state.chosen[kind][id]={score,confirmed:true};render();}
-function confirmAll(kind){const list=kind==='fall'?FALL:kind==='sore'?SORE:COG;for(const r of list){const v=getSelection(kind,r);if(v!=null)state.chosen[kind][r.id]={score:v.score,confirmed:true};}render();}
-function downloadCsv(){const arr=[...crossMeta(),...allReasons()];const rows=[['판정','서류','평가항목','검증사유','근거'],...arr.map(r=>[tagText(r.status),r.doc,r.title,r.reason,r.ref]),['', '', '검토메모', '', ''],...Object.entries(state.notes).filter(([k,v])=>v.trim()).map(([k,v])=>['메모',TYPE.find(x=>x[0]===k)?.[1]||k,'담당자 기록',v,''])];const csv='\uFEFF'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='한마음_평가서류_검증사유.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1200);}
-document.addEventListener('click',e=>{const el=e.target.closest('[data-step], [data-choose], [data-focus], [data-confirm-all], #resetAll, #prevStep, #nextStep, #downloadCSV');if(!el)return;if(el.dataset.step!=null){goStep(+el.dataset.step);return;}if(el.dataset.choose){const [k,id,s]=el.dataset.choose.split(':');setScore(k,id,+s);return;}if(el.dataset.focus){const [k,id]=el.dataset.focus.split(':');if(id==='file'){goStep(0);return;}const tr=$(`row-${k}-${id}`);if(tr){tr.scrollIntoView({behavior:'smooth',block:'center'});tr.style.outline='3px solid #2674ed';setTimeout(()=>tr.style.outline='',1600);}return;}if(el.dataset.confirmAll){confirmAll(el.dataset.confirmAll);return;}if(el.id==='resetAll'){if(!confirm('업로드 파일과 선택값, 메모를 모두 초기화할까요?'))return;state.docs={};state.errors={};state.chosen={fall:{},sore:{},cog:{}};state.cogDetail={};state.notes={fall:'',sore:'',cog:'',needs:'',plan:''};render();return;}if(el.id==='prevStep')goStep(state.step-1);else if(el.id==='nextStep')goStep(state.step+1);else if(el.id==='downloadCSV')downloadCsv();});
+function downloadCsv(){const arr=[...crossMeta(),...allReasons()];const rows=[['판정','서류','평가항목','원본 점수·해당 선택지','화면 선택','검증사유','원본 셀'],...arr.map(r=>[tagText(r.status),r.doc,r.title,r.original||'',r.current||'',r.reason,r.ref]),['', '', '검토메모', '', '', '', ''],...Object.entries(state.notes).filter(([k,v])=>v.trim()).map(([k,v])=>['메모',TYPE.find(x=>x[0]===k)?.[1]||k,'담당자 기록','','',v,''])];const csv='\uFEFF'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='한마음_평가서류_검증사유.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1200);}
+document.addEventListener('click',e=>{const el=e.target.closest('[data-step], [data-choose], [data-focus], #resetAll, #prevStep, #nextStep, #downloadCSV');if(!el)return;if(el.dataset.step!=null){goStep(+el.dataset.step);return;}if(el.dataset.choose){const [k,id,s]=el.dataset.choose.split(':');setScore(k,id,+s);return;}if(el.dataset.focus){const [k,id]=el.dataset.focus.split(':');if(id==='file'){goStep(0);return;}const tr=$(`row-${k}-${id}`);if(tr){tr.scrollIntoView({behavior:'smooth',block:'center'});tr.style.outline='3px solid #2674ed';setTimeout(()=>tr.style.outline='',1600);}return;}if(el.id==='resetAll'){if(!confirm('업로드 파일과 선택값, 메모를 모두 초기화할까요?'))return;state.docs={};state.errors={};state.chosen={fall:{},sore:{},cog:{}};state.cogDetail={};state.notes={fall:'',sore:'',cog:'',needs:'',plan:''};render();return;}if(el.id==='prevStep')goStep(state.step-1);else if(el.id==='nextStep')goStep(state.step+1);else if(el.id==='downloadCSV')downloadCsv();});
 document.addEventListener('change',async e=>{if(e.target.dataset.upload){const kind=e.target.dataset.upload,f=e.target.files[0];if(!f)return;const st=e.target.nextElementSibling;if(st)st.textContent='파일 분석 중…';try{await importFile(kind,f);state.errors[kind]=null;}catch(error){delete state.docs[kind];state.errors[kind]=error.message;}render();return;}if(e.target.dataset.cogItem){const id=e.target.dataset.cogItem;if(e.target.value===''){delete state.cogDetail[id];const domain=COG_DETAILS.find(d=>d.id===id)?.domain;if(domain)delete state.chosen.cog[domain];render();return;}setDetailScore(id,Number(e.target.value));return;}if(e.target.dataset.cog){const id=e.target.dataset.cog;if(e.target.value===''){delete state.chosen.cog[id];render();return;}setScore('cog',id,Number(e.target.value));}});
 document.addEventListener('input',e=>{if(e.target.dataset.note){state.notes[e.target.dataset.note]=e.target.value;}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){const td=e.target.closest('td[data-choose]');if(td){e.preventDefault();td.click();}}});
