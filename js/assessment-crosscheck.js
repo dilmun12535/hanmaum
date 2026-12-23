@@ -172,19 +172,25 @@ function rowScoreCandidates(doc,kind,rowDef){
 }
 function cistScoreCandidates(doc,def){
  if(!doc)return null;
- const patterns={orient:/지남력/,attention:/주의력/,spatial:/시공간/,executive:/집행기능/,memory:/기억력/,language:/언어기능/};
- const re=patterns[def.id];if(!re)return null;
- const candidates=[];
- for(const r of doc.rows){
-  if(!re.test(r.text))continue;
-  for(const c of r.cells){
-   const m=String(c.text).match(new RegExp('(?:^|\\D)(\\d{1,2})\\s*[/／]\\s*'+def.max+'(?:\\D|$)'));
-   if(m&&+m[1]<=def.max)candidates.push({score:+m[1],sheet:r.sheet,row:r.row,cell:c.addr,raw:c.text,evidence:sourceCellLabel(r,c),confidence:'candidate'});
-  }
+ const name={orient:'지남력',attention:'주의력',spatial:'시공간기능',executive:'집행기능',memory:'기억력',language:'언어기능'}[def.id];
+ if(!name)return null;
+ // Carefor CIST: 한 행의 '인지영역 + 지남력 ...', 바로 아래 '점수 + 2/5 ...'.
+ for(let i=0;i<doc.rows.length;i++){
+  const hdr=doc.rows[i];
+  if(!hdr.cells.some(c=>c.text==='인지영역')||!hdr.cells.some(c=>norm(c.text)===norm(name)))continue;
+  const h=hdr.cells.find(c=>norm(c.text)===norm(name));
+  const scoreRow=doc.rows.find(r=>r.sheet===hdr.sheet&&r.row>hdr.row&&r.row<=hdr.row+3&&r.cells.some(c=>/^(?:점수|평가점수)$/.test(c.text)));
+  const exact=scoreRow?.cells.find(c=>c.col===h.col);
+  const m=String(exact?.text||'').match(/^\s*(\d{1,2})\s*[/／]\s*(\d{1,2})\s*$/);
+  if(m&&+m[2]===def.max&&+m[1]<=def.max)return {score:+m[1],sheet:scoreRow.sheet,row:scoreRow.row,cell:exact.addr,raw:exact.text,evidence:sourceCellLabel(scoreRow,exact),confidence:'summary'};
  }
- /* 중복이더라도 동일 점수 후보가 단 하나의 셀에서만 잡히는 경우에만 채택 */
- if(candidates.length===1)return candidates[0];
- return null;
+ // 다른 서식의 경우 동일 셀에 '지남력 2/5' 형태로 들어있는지 확인.
+ const candidates=[];
+ for(const r of doc.rows)for(const c of r.cells){
+  const m=c.text.match(new RegExp(name+'\\s*[:：]?\\s*(\\d{1,2})\\s*[/／]\\s*'+def.max+'(?:\\D|$)'));
+  if(m&&+m[1]<=def.max)candidates.push({score:+m[1],sheet:r.sheet,row:r.row,cell:c.addr,raw:c.text,evidence:sourceCellLabel(r,c),confidence:'candidate'});
+ }
+ return candidates.length===1?candidates[0]:null;
 }
 function scoreCand(doc,kind){
  if(!doc)return null;
@@ -467,24 +473,22 @@ function cistBasis(){
 }
 function sourceStatements(doc){
  if(!doc)return [];
- const statements=[];
- const seen=new Set();
- // Excel 원본 셀 안의 줄바꿈을 유지하며, 판정 문구가 있는 셀만 수집한다.
- for(const row of doc.rows){
-  for(const cell of row.cells){
-   const raw=String(cell.text||'');
-   if(!/(CIST|인지기능|인지저하|지남력|주의력|시공간|집행기능|기억력|언어기능|치매|독거|고립감|우울감)/.test(raw))continue;
-   const lines=raw.replace(/\r/g,'\n').split(/\n/);
+ const sections=needsSectionsByRows(doc),found=[],seen=new Set();
+ // CIST 판단근거는 오직 ⑤ 인지상태의 '판단근거' 셀에서 발췌. 독거·우울감은 그 문장의 일부만 가족·환경상태에서 대조.
+ for(const row of sections[4]||[]){
+  const label=row.cells.find(c=>/판단근거/.test(c.text)&&c.text.length<30);
+  if(!label)continue;
+  for(const cell of row.cells.filter(c=>c.col>label.col)){
+   const lines=String(cell.text||'').replace(/\r/g,'\n').split(/\n/);
    for(const line of lines){
-    let val=line.trim().replace(/^[-•*]\s*/, '').trim();
-    if(val.length<9||val.length>800||/^(CIST\s*평가\s*결과|판단근거|인지상태|총평)$/.test(val))continue;
-    if(!/(인지|기억|지남|주의|시공간|집행|언어|치매|독거|고립|우울|망상|혼란)/.test(val))continue;
-    const key=val.replace(/\s/g,'');if(seen.has(key))continue;
-    seen.add(key);statements.push({text:val,ref:`${row.sheet}!${cell.addr}`,sheet:row.sheet});
+    const text=line.trim().replace(/^[-•*]\s*/,'').trim();
+    if(text.length<10||text.length>400||!/(지남력|주의력|시공간|집행기능|기억력|언어기능|인지|치매|고립|우울|독거)/.test(text))continue;
+    const key=norm(text);if(seen.has(key))continue;seen.add(key);
+    found.push({text,ref:`${row.sheet}!${cell.addr}`,sheet:row.sheet});
    }
   }
  }
- return statements;
+ return found;
 }
 function isStatementCandidate(t){return /(저하|부재|양호|정상|어려움|의심|기억|치매|우울|고립|독거|혼란|장애)/.test(t);}
 function evaluateStatement(statement,basis,needs){
@@ -554,7 +558,7 @@ const NEEDS_SECTIONS=[
  ['주관적 욕구',['이용하기를 희망하는 복지용구','수급자 또는 보호자가 희망하는 욕구']],
  ['총평',['총평','수급자의 기능상태','서비스 제공방향']]
 ];
-const NEEDS_SECTION_RE=/^\s*(?:([1-9]|10)\s*[.．]\s*)?(영양상태|구강상태|질병상태|신체상태|인지상태|의사소통|가족\s*및\s*환경상태|자원이용\s*욕구|주관적\s*욕구|총평)\s*$/;
+const NEEDS_SECTION_RE=/^\s*(?:([1-9]|10)\s*[.．]\s*)?(영양상태|구강상태|질병상태|신체상태|인지상태|의사소통|가족\s*및\s*환경상태|자원이용\s*욕구|주관적\s*욕구|총평)(?:\s*\([^)]*\))?\s*$/;
 function needsSectionsByRows(doc){
  const result=NEEDS_SECTIONS.map(()=>[]);if(!doc)return result;
  const rows=doc.rows||[];
@@ -596,6 +600,8 @@ function needsSectionRows(rows,sectionNo,marks){
  const all=[];const seen=new Set();
  for(const row of rows){
    const cells=row.cells.filter(c=>c.text&&!NEEDS_SECTION_RE.test(c.text));
+   // 엑셀 표 머릿행 '구분 / 확인'은 평가 내용이 아닌 반복 헤더이므로 제외한다.
+   if(cells.length===2&&norm(cells[0].text)==='구분'&&norm(cells[1].text)==='확인')continue;
    if(!cells.length)continue;
    // 입력 엑셀의 행 구성과 텍스트를 변경하지 않고 해당 행 셀에 보존.
    // 병합 셀 여부를 모를 때는 첫 유효 셀을 항목명으로 사용한다.
@@ -620,20 +626,291 @@ function needsCistCallouts(secIndex,marks){
  const items=review.items.map(item=>`<div class="need-judgement ${'need-ink-'+item.status}"><span>- ${esc(item.text)}</span><small>${esc(item.basis)} · ${esc(item.message)}</small></div>`).join('');
  return `<div class="needs-original-judgement"><b>인지상태 판단근거 — CIST 교차 확인</b><div>${items}</div></div>`;
 }
+/* 케어포 욕구사정 원본의 실제 위치: ①·② / ③질병·③욕창+판단근거 / ④신체·⑤인지 / ⑥·⑦ / ⑧·⑨ / ⑩. */
+function needsFormArticle(name,number,rows,marks,options={}){
+ const side=Boolean(options.side),cls=['needs-form-area',side?'needs-form-side':'',options.wide?'needs-form-wide':''].filter(Boolean).join(' ');
+ const id=side?'needs-area-2-ulcer':`needs-area-${number}`;
+ const title=side?'욕창 · 질병상태 판단근거':`${number+1}. ${name}`;
+ const note=rows.length?`${rows.length}개 원본 데이터 행`:'원본 항목 미추출';
+ // 오른쪽 욕창 영역의 맨 첫 행 '욕창 / 단계 / 선택지'는 '단계 / 선택지'로 정돈한다.
+ const displayed=side?rows.map(row=>{
+   const c0=row.cells.find(c=>c.col===0);
+   if(c0&&norm(c0.text)==='욕창')return {...row,cells:row.cells.filter(c=>c!==c0)};
+   return row;
+ }):rows;
+ return `<article class="${cls}" id="${id}"><div class="needs-form-area-title"><strong>${esc(title)}</strong><span>${note}</span></div><table class="needs-source-table"><tbody>${needsSectionRows(displayed,number,marks)}</tbody></table>${side?'':needsCistCallouts(number,marks)}</article>`;
+}
+function needsDiseaseSplit(rows){
+ // 원본 ③ 질병상태에서는 욕창 칸이 오른편에 있고, ④ 신체상태는 그다음 행의 왼쪽이다.
+ const ulcer=rows.findIndex(row=>row.cells.some(c=>norm(c.text)==='욕창'));
+ const judgement=rows.findIndex(row=>row.cells.some(c=>norm(c.text)==='판단근거'));
+ const divider=ulcer>=0?ulcer:judgement;
+ if(divider<0)return {main:rows,side:[]};
+ return {main:rows.slice(0,divider),side:rows.slice(divider)};
+}
 function needsOriginalForm(){
  const doc=state.docs.needs,marks=needsStatementMarks(doc),sections=needsSectionsByRows(doc);
- const body=NEEDS_SECTIONS.map(([name],i)=>`<article class="needs-form-area" id="needs-area-${i}"><div class="needs-form-area-title"><strong>${i+1}. ${esc(name)}</strong><span>${sections[i].length?`${sections[i].length}개 원본 데이터 행`:'원본 항목 미추출'}</span></div><table class="needs-source-table"><tbody>${needsSectionRows(sections[i],i,marks)}</tbody></table>${needsCistCallouts(i,marks)}</article>`).join('');
+ const disease=needsDiseaseSplit(sections[2]);
+ // ③ 옆의 오른쪽은 ④가 아닌 ③의 욕창/판단근거 영역으로 고정한다.
+ const body=[
+  needsFormArticle('영양상태',0,sections[0],marks),
+  needsFormArticle('구강상태',1,sections[1],marks),
+  needsFormArticle('질병상태',2,disease.main,marks),
+  needsFormArticle('질병상태',2,disease.side,marks,{side:true}),
+  needsFormArticle('신체상태',3,sections[3],marks),
+  needsFormArticle('인지상태',4,sections[4],marks),
+  needsFormArticle('의사소통',5,sections[5],marks),
+  needsFormArticle('가족 및 환경상태',6,sections[6],marks),
+  needsFormArticle('자원이용 욕구',7,sections[7],marks),
+  needsFormArticle('주관적 욕구',8,sections[8],marks),
+  needsFormArticle('총평',9,sections[9],marks,{wide:true})
+ ].join('');
  const count=needsCistReview().items.reduce((a,i)=>(a[i.status]=(a[i.status]||0)+1,a),{red:0,blue:0,green:0});
  return `<section class="check-panel needs-form-panel"><div class="panel-top"><div><h2>욕구사정 평가지 · 원본 양식 보기</h2><p class="check-muted">${esc(doc?.fileName||'욕구사정 엑셀 파일을 등록해 주세요.')}</p></div><button class="ghost-btn" data-step="0">파일 변경</button></div><p class="check-muted">원본의 항목명·내용을 그대로 표에 배치합니다. <b class="need-ink-red">빨간 글씨는 모순</b>, <b class="need-ink-blue">파란 글씨는 확인 필요</b>이며 해당 문장만 강조합니다. 원본 엑셀의 체크 상태를 판독하지 못한 칸은 임의 선택하지 않습니다.</p><div class="needs-form-wrap"><nav class="needs-form-nav"><div class="needs-nav-intro">✳ 필수<br><small>작성 항목 확인</small></div>${NEEDS_SECTIONS.map(([name],i)=>`<a href="#needs-area-${i}" class="needs-nav-link">${i+1}. ${esc(name)}</a>`).join('')}<div class="needs-nav-count">인지 문구 검토<br><span class="need-ink-red">불일치 ${count.red}</span><br><span class="need-ink-blue">확인 ${count.blue}</span></div></nav><div class="needs-form-two-cols">${body}</div></div></section>`;
 }
+
+/* ⑥ 장기요양급여 제공계획서 원본 서식 + 계획-욕구사정 교차검증
+   행/셀 원본을 유지하며 문구가 없는 자리에 내용을 만들어 넣지 않는다. */
+const PLAN_SECTION_LABELS={
+ '① 수급자':['성명','생년월일','장기요양등급','장기요양인정번호','장기요양 인정유효기간'],
+ '② 동의자':['성명','수급자와의 관계','동의일'],
+ '③ 장기요양기관':['장기요양기관명','장기요양기관기호'],
+ '④ 급여제공 계획작성':['장기요양급여종류','계약일','계약기간','적용기간','작성일','통보일']
+};
+const PLAN_BENEFIT_RULES=[
+ {key:'인지활동형',label:'인지활동형 프로그램 대체',trigger:/치매|인지저하/,benefits:/인지활동형\s*프로그램|인지기능\s*\(?활동\)?\s*프로그램/,source:'욕구사정 · 질병/인지상태',message:'인지 관련 급여가 있는지 확인. 인지기능프로그램을 대체하기로 한 경우 인지활동형 프로그램을 적용했는지 확인'},
+ {key:'이동지원',label:'이동 시 보조기구 도움',trigger:/휠체어|워커|지팡이|보행.*도움|이동.*도움/,benefits:/이동\s*시.*보조기구|이동\s*도움|휠체어.*도움|보행.*도움/,source:'욕구사정 · 신체/주관적 욕구',message:'이동·보행 지원 관련 급여가 반영되어 있는지 확인'},
+ {key:'복약지원',label:'정확한 복약도움',trigger:/약을\s*복용|복약.*도움|약물.*복용|처방.*약/,benefits:/정확한\s*복약|약복용\s*도움|투약\s*도움/,source:'욕구사정 · 질병/주관적 욕구',message:'복약 도움의 필요성과 실제 서비스 제공 여부 확인'},
+ {key:'목욕지원',label:'몸씻기·목욕 도움',trigger:/목욕하기\s*[:：]?\s*(?:부분도움|완전도움)|목욕.*도움|씻.*도움/,benefits:/몸씻기\s*도움|목욕.*도움|세신.*도움/,source:'욕구사정 · 신체상태',message:'목욕 도움 필요 상태와 계획서 급여를 확인'},
+ {key:'정서지원',label:'정서적 지원',trigger:/독거생활|독거|우울감|고립감/,benefits:/정서적\s*지원|말벗|위로|정서적\s*안정/,source:'욕구사정 · 가족/인지상태',message:'독거·정서상태가 계획서의 정서지원에 반영되었는지 확인'}
+];
+const PLAN_GOAL_CATEGORIES=[
+ {benefit:/옷갈아|의복|착탈/,goal:/옷|의복|갈아입|착복/},
+ {benefit:/세면|양치|치아|틀니|구강|씻기|머리감기|손발톱|외모|머리단장/,goal:/청결|세면|구강|위생|옷|몸|머리|손발톱|외모|일상생활/},
+ {benefit:/이동|낙상|위험요소/,goal:/낙상|안전|이동|보행|위험/},
+ {benefit:/복약|투약/,goal:/복약|약|증상|질병/},
+ {benefit:/인지|작업치료|사회적응|가족대상/,goal:/인지|기능|사회|일상|가족|활동|프로그램/},
+ {benefit:/송영/,goal:/송영|등하원|이동|안전/},
+ {benefit:/운동|물리치료|기능훈련|동작훈련/,goal:/운동|근력|기능|관절|동작|보행|자세/}
+];
+function planFindRow(doc,re,from=0){return doc?.rows.find(r=>r.row>=from&&r.cells.some(c=>re.test(c.text)))||null;}
+function planAt(row,col){return row?.cells.find(c=>c.col===col)?.text||'';}
+function planColRange(row,lo,hi){return row?.cells.filter(c=>c.col>=lo&&c.col<=hi)||[];}
+function planToModel(doc){
+ const result={rows:[],opinion:'',opinionRef:'',target:'',headers:[],subject:{},person:doc?.person||'',fileName:doc?.fileName||''};
+ if(!doc)return result;
+ const rows=doc.rows;
+ const benefitHeader=rows.find(r=>r.cells.some(c=>/장기요양\s*세부목표/.test(c.text))&&r.cells.some(c=>/장기요양\s*필요내용/.test(c.text)));
+ if(!benefitHeader)return result;
+ const headers=benefitHeader.cells;
+ const goalCol=headers.find(c=>/세부목표/.test(c.text))?.col??2;
+ const benefitCol=headers.find(c=>/필요내용/.test(c.text))?.col??7;
+ const contentCol=headers.find(c=>/세부\s*제공내용/.test(c.text))?.col??9;
+ const countCol=headers.find(c=>/횟수/.test(c.text))?.col??13;
+ const minCol=headers.find(c=>/시간/.test(c.text))?.col??15;
+ const writerCol=headers.find(c=>/작성자/.test(c.text))?.col??17;
+ const headerRow=benefitHeader.row;
+ const opinionRow=rows.find(r=>r.row>headerRow&&r.cells.some(c=>/^종합의견\s*$/.test(c.text)));
+ const sectionEnd=opinionRow?.row??rows.length+1;
+ let lastGoal='',lastArea='';
+ for(const r of rows){
+  if(r.row<=headerRow||r.row>=sectionEnd)continue;
+  const benefit=r.cells.find(c=>c.col===benefitCol)?.text||'';
+  if(!benefit||/필요내용|세부\s*제공내용/.test(benefit))continue;
+  const gotGoal=planAt(r,goalCol),gotArea=planAt(r,1);
+  if(gotGoal)lastGoal=gotGoal;
+  if(gotArea&&!/^⑤/.test(gotArea))lastArea=gotArea.replace(/\s+/g,' ').trim();
+  const content=planAt(r,contentCol),frequency=planAt(r,countCol),minutes=planAt(r,minCol),writer=planAt(r,writerCol);
+  result.rows.push({id:'plan-'+r.row,sourceRow:r.row,sheet:r.sheet,area:lastArea,goal:lastGoal,newGoal:!!gotGoal,benefit,content,frequency,minutes,writer,ref:`${r.sheet}!${r.cells.find(c=>c.col===benefitCol)?.addr||r.row}`,goalRef:`${r.sheet}!${r.cells.find(c=>c.col===goalCol)?.addr||r.row}`});
+ }
+ const goalHeader=rows.find(r=>r.row<headerRow&&r.cells.some(c=>/^목표$/.test(c.text)));
+ result.target=goalHeader?.cells.find(c=>c.col>1)?.text||'';
+ if(opinionRow){
+  const c=opinionRow.cells.find(c=>c.text.includes('개인별장기요양이용계획서')||c.text.length>40)||opinionRow.cells.find(c=>c.col>=1);
+  result.opinion=c?.text||'';result.opinionRef=c?`${opinionRow.sheet}!${c.addr}`:'';
+ }
+ result.headers=rows.filter(r=>r.row<headerRow&&r.row>=5);
+ result.meta=doc;
+ return result;
+}
+function planNeedsValue(label){
+ const doc=state.docs.needs;if(!doc)return [];
+ const group=needsSectionsByRows(doc);
+ const ix=label==='disease'?2:label==='physical'?3:label==='oral'?1:label==='cognition'?4:label==='family'?6:0;
+ return (group[ix]||[]).flatMap(r=>r.cells.map(c=>({text:c.text,ref:`${r.sheet}!${c.addr}`})));
+}
+const PLAN_ADL_LINKS=[
+ {name:'옷 벗고 입기',benefit:/옷갈아|옷\s*갈아입|착의|탈의/},
+ {name:'세수하기',benefit:/세면|세수/},
+ {name:'양치질하기',benefit:/양치|틀니|구강/},
+ {name:'식사하기',benefit:/식사\s*도움|식사\s*보조/},
+ {name:'목욕하기',benefit:/몸씻기|목욕|세신/},
+ {name:'체위변경 하기',benefit:/체위변경|자세변경/},
+ {name:'일어나 앉기',benefit:/일어나\s*앉기\s*도움|기본동작\s*훈련/},
+ {name:'옮겨 앉기',benefit:/옮겨\s*앉기|이동\s*도움|기본동작\s*훈련/},
+ {name:'화장실 사용하기',benefit:/화장실\s*이용|배설\s*도움/},
+ {name:'몸단장하기',benefit:/몸단장|외모관리|머리단장/}
+];
+function planAdlCrosscheck(model){
+ const needs=state.docs.needs;if(!needs)return [];
+ const section=needsSectionsByRows(needs)[3]||[];
+ return PLAN_ADL_LINKS.flatMap(link=>{
+  const row=section.find(r=>r.cells.some(c=>norm(c.text)===norm(link.name)));
+  if(!row)return [];
+  const raw=row.cells.filter(c=>c.col>0).map(c=>c.text).join(' ');
+  const selected=raw.match(/[●◉☑■✓✔]\s*(완전자립|부분도움|완전도움)/)?.[1];
+  if(!selected)return [{key:'adl-'+link.name,status:'blue',title:link.name+' · 급여',reason:'원본 선택 표시 확인 필요',original:raw.slice(0,120),current:'',ref:row.sheet+'!'+row.cells[0].addr,source:'욕구사정 ↔ 급여'}];
+  if(selected==='완전자립')return [];
+  const matched=model.rows.filter(r=>link.benefit.test(r.benefit));
+  return [{key:'adl-'+link.name,status:matched.length?'green':'blue',title:link.name+' · 급여',reason:matched.length?'도움 상태에 관련된 급여가 기재되어 있음':'도움이 필요한 상태이나 직접 대응하는 급여 항목을 찾지 못함',original:`${link.name}: ${selected}`,current:matched.length?matched.map(r=>r.benefit).slice(0,3).join(', '):'대응 급여 미검색',ref:row.sheet+'!'+row.cells.find(c=>c.col>0)?.addr,source:'욕구사정 · 신체상태'}];
+ });
+}
+function planEvidenceLines(entry,doc,model){
+ const all=[];
+ if(!doc)return all;
+ const ben=model.rows.map(r=>r.benefit).join('\n');
+ const targets=[...planNeedsValue('disease'),...planNeedsValue('physical'),...planNeedsValue('family'),...planNeedsValue('oral'),...planNeedsValue('cognition')];
+ for(const rule of PLAN_BENEFIT_RULES){
+  const evidence=targets.filter(x=>rule.trigger.test(x.text)&&x.text.length<1600).slice(0,2);
+  if(!evidence.length)continue;
+  const present=rule.benefits.test(ben);
+  all.push({key:'need-'+rule.key,status:present?'green':'blue',title:rule.label,reason:present?'관련 급여 기재 확인':'욕구사정에는 관련 내용이 있으나 계획서에서 대응 급여를 찾지 못함',original:evidence[0].text.slice(0,180),current:present?model.rows.filter(r=>rule.benefits.test(r.benefit)).map(r=>r.benefit).slice(0,2).join(', '):'계획서 대응 항목 미검색',ref:evidence[0].ref,source:'욕구사정 ↔ 급여'});
+ }
+ // 개인의 독립성·도움 정도를 단순 키워드로 오류 확정하지 않는다.
+ const denture=planNeedsValue('oral').filter(x=>/완전\s*틀니/.test(x.text));
+ if(denture.length){
+  const dentureBenefit=model.rows.filter(r=>/틀니관리/.test(r.benefit));
+  const unsuitable=model.rows.filter(r=>/양치(?:질)?\s*지시\s*(?:및|·|와)?\s*지켜보기/.test(r.benefit));
+  if(unsuitable.length||!dentureBenefit.length)all.push({key:'dentures',status:'blue',title:'완전틀니 · 양치 급여',reason:'완전틀니인 경우 틀니관리만 적용하는 센터 기준과 실제 급여를 확인',original:denture[0].text.slice(0,160),current:model.rows.filter(r=>/양치|틀니/.test(r.benefit)).map(r=>r.benefit).join(', ')||'관련 급여 없음',ref:denture[0].ref,source:'욕구사정 · 구강상태'});
+ }
+ return all;
+}
+function planOpinionParts(opinion){
+ const full=String(opinion||'').replace(/\r/g,'\n');
+ const lines=full.split(/\n/).map(s=>s.trim()).filter(Boolean);
+ let section='기타';
+ return lines.map(line=>{
+  const m=line.match(/(?:^[-*]?\s*)(추가한\s*급여|대체한\s*급여|제외한\s*급여|수급자\s*기능상태|서비스\s*제공방향|개인별장기요양이용계획서와\s*다른\s*내용)/);
+  if(m&&line.length<65)section=m[1].replace(/\s/g,'');
+  return {text:line,section,heading:!!m&&line.length<65};
+ });
+}
+function planOpinionValidation(model){
+ const results=[];
+ if(!state.docs.plan)return results;
+ if(!model.rows.length){results.push({key:'structure',status:'blue',title:'급여 세부내용 표',reason:'장기요양 세부목표 / 장기요양 필요내용 표 구조를 찾지 못함',original:'',current:'',ref:'계획서 시트',source:'원본'});return results;}
+ const allBenefits=model.rows.map(r=>norm(r.benefit));
+ const opinion=String(model.opinion||'');
+ if(!opinion.trim()){results.push({key:'opinion-empty',status:'red',title:'종합의견 미기재',reason:'계획서에서 종합의견 문구를 확인할 수 없음',original:'',current:'미기재',ref:model.opinionRef||'계획서 ⑥ 종합의견',source:'계획서'});return results;}
+ for(const r of model.rows){
+  if(!r.goal.trim())results.push({key:r.id+'-goal-empty',row:r.id,status:'red',title:`${r.benefit} · 세부목표`,reason:'연결되는 세부목표가 없음',original:r.benefit,current:'세부목표 미기재',ref:r.goalRef,source:'계획서'});
+  else{
+   const rule=PLAN_GOAL_CATEGORIES.find(x=>x.benefit.test(r.benefit));
+   if(rule&&!rule.goal.test(r.goal))results.push({key:r.id+'-goal-topic',row:r.id,status:'blue',title:`${r.benefit} · 세부목표`,reason:'급여항목과 세부목표의 관련성을 확인',original:r.benefit,current:r.goal.slice(0,200),ref:r.goalRef,source:'계획서'});
+  }
+  if(!r.content.trim())results.push({key:r.id+'-content',row:r.id,status:'blue',title:`${r.benefit} · 세부 제공내용`,reason:'세부 제공내용을 확인할 수 없음',original:r.benefit,current:'세부 제공내용 미기재',ref:r.ref,source:'계획서'});
+ }
+ const parts=planOpinionParts(opinion);
+ // 추가한 급여로 서술한 행이 현재 제공급여에 있는지 확인 (문구가 애매하면 확인 필요만 표시).
+ for(const l of parts){
+  if(l.heading||l.section!=='추가한급여')continue;
+  const m=l.text.match(/^[-•]?\s*(.{4,75}?)\s*(?:은|는)\s+.{4,}?(?:추가|급여)/);
+  if(!m)continue;
+  const name=m[1].trim().replace(/^[-•]\s*/,'');
+  if(!allBenefits.some(x=>norm(name)===x||x.includes(norm(name))||norm(name).includes(x)))
+   results.push({key:'op-added-'+results.length,status:'blue',title:'종합의견 · 추가한 급여',reason:'추가한 급여로 작성된 항목명이 현재 계획서 급여명과 일치하는지 확인',original:l.text.slice(0,220),current:model.rows.map(r=>r.benefit).slice(0,6).join(', ')+' 외',ref:model.opinionRef,source:'종합의견 ↔ 급여'});
+ }
+ // '대체/추가/제외' 섹션에 명시된 급여와 실제 제공급여가 충돌하는지 확인 (정규 표현식이 아닌 원문 일치).
+ for(const l of parts){
+  if(l.heading)continue;
+  const words=[...new Set(model.rows.map(r=>r.benefit).filter(v=>v.length>=4&&l.text.includes(v)))];
+  if(/제외한급여/.test(l.section)&&words.length){
+   for(const w of words)results.push({key:'excluded-'+w,status:'red',title:`제외한 급여 · ${w}`,reason:'종합의견에는 제외로 기재했지만 현재 급여 항목에 존재함',original:l.text.slice(0,250),current:w,ref:model.opinionRef,source:'종합의견 ↔ 급여'});
+  }
+ }
+ if(/인지기능프로그램/.test(model.rows.map(r=>r.benefit).join('\n'))&&/인지활동형\s*프로그램/.test(opinion)&&/대체/.test(opinion))results.push({key:'cognitive-replace',status:'blue',title:'인지기능프로그램 대체',reason:'종합의견에는 인지활동형 프로그램 대체를 기재했으나 현재 급여에 기존 명칭이 있음',original:'인지활동형 프로그램으로 대체',current:'인지기능프로그램',ref:model.opinionRef,source:'종합의견 ↔ 급여'});
+
+ return results;
+}
+function planAllReasons(){
+ const model=planToModel(state.docs.plan);
+ return [...planOpinionValidation(model),...planAdlCrosscheck(model),...planEvidenceLines('plan',state.docs.needs,model)];
+}
+function planMarkStatus(row,reasons){
+ const matching=reasons.filter(r=>r.row===row.id);
+ return matching.some(r=>r.status==='red')?'red':matching.some(r=>r.status==='blue')?'blue':'green';
+}
+function planCell(text,cls='',ref=''){
+ return `<td class="${cls}" ${ref?`title="${esc(ref)}"`:''}>${text?esc(text):'<span class="plan-blank">—</span>'}</td>`;
+}
+function planMetaTable(model,lo,hi,title){
+ const source=model.headers.filter(r=>r.row>=lo&&r.row<=hi);
+ const vals=[];
+ for(const r of source){
+  const cells=r.cells.filter(c=>c.col>0&&c.col<=17);
+  for(let i=0;i<cells.length;i++){
+   const c=cells[i];const label=c.text.replace(/\s+/g,' ').trim();
+   const next=cells[i+1];
+   if(!label||!next)continue;
+   if(/^(성명|전화번호|생년월일|장기요양등급|장기요양인정번호|장기요양기관명|장기요양기관기호|인정유효기간|개인별장기요양이용계획서\s*번호|수급자와의\s*관계|동의일)$/.test(label)||/장기요양\s*인정유효기간/.test(label)){
+    vals.push([label,next.text,`${r.sheet}!${next.addr}`]);i++;
+   }
+  }
+ }
+ if(lo===17){
+  const hr=source.find(r=>r.row===17),vr=source.find(r=>r.row===18);
+  if(hr&&vr)for(const h of hr.cells){
+   if(h.col===0)continue;
+   const value=vr.cells.find(c=>c.col===h.col);if(value&&h.text.trim())vals.push([h.text.replace(/\s+/g,' ').trim(),value.text,`${vr.sheet}!${value.addr}`]);
+  }
+ }
+ if(lo===15){const row=source.find(r=>r.row===15);if(row){for(const [label,col] of [['장기요양기관명',4],['장기요양기관기호',11]]){const v=row.cells.find(c=>c.col===col);if(v&&!vals.some(x=>x[0]===label))vals.push([label,v.text,`${row.sheet}!${v.addr}`]);}}}
+ const cells=vals.map(([label,value,ref])=>`<tr><th>${esc(label)}</th><td title="${esc(ref)}">${esc(value)}</td></tr>`).join('');
+ return `<div class="plan-meta-block"><h4>${esc(title)}</h4><table class="plan-original-meta"><tbody>${cells||'<tr><td>원본 정보가 추출되지 않았습니다.</td></tr>'}</tbody></table></div>`;
+}
+function planBaseMeta(model){return [planMetaTable(model,7,10,'① 수급자'),planMetaTable(model,12,13,'② 동의자'),planMetaTable(model,15,15,'③ 장기요양기관'),planMetaTable(model,17,18,'④ 급여제공 계획작성')].join('');}
+
+function planOriginalForm(){
+ const doc=state.docs.plan,model=planToModel(doc),reasons=doc?planAllReasons():[],issues=reasons.filter(r=>r.status!=='green');
+ const byId=id=>reasons.filter(r=>r.row===id);
+ const rows=model.rows.map(r=>{
+  const flags=byId(r.id),status=planMarkStatus(r,reasons),title=flags.map(x=>x.reason).join(' / '),gStatus=flags.some(f=>/세부목표/.test(f.title))?status:'';
+  return `<tr id="${r.id}" class="plan-benefit-row ${flags.some(f=>f.status==='red')?'plan-problem':''}" title="${esc(title)}">
+    <td class="plan-area">${esc(r.area)}</td><td class="plan-goal ${gStatus?'plan-ink-'+gStatus:''}">${esc(r.goal)||'—'}</td>
+    <td class="plan-benefit ${status==='red'?'plan-ink-red':status==='blue'?'plan-ink-blue':''}">${esc(r.benefit)}${flags.length?`<small class="plan-issue-mark">확인 ${flags.length}</small>`:''}</td>
+    <td>${esc(r.content)||'—'}</td><td class="plan-nowrap">${esc(r.frequency)||'—'}</td><td class="plan-nowrap">${esc(r.minutes)||'—'}</td><td class="plan-nowrap">${esc(r.writer)||'—'}</td></tr>`;
+ }).join('');
+ const opLines=planOpinionParts(model.opinion);
+ const renderOpinion=opLines.length?opLines.map((l,i)=>{
+  const flagged=reasons.filter(r=>r.source?.includes('종합의견')&&r.original&&l.text.includes(r.original.slice(0,30)));
+  const colour=flagged.some(x=>x.status==='red')?'red':flagged.some(x=>x.status==='blue')?'blue':'';
+  return `<div class="plan-opinion-line ${colour?'plan-ink-'+colour:''} ${l.heading?'plan-opinion-heading':''}" title="${esc(flagged.map(x=>x.reason).join(' / '))}">${esc(l.text)}</div>`;
+ }).join(''):'<span class="plan-ink-red">종합의견 내용을 찾지 못함</span>';
+ const reasonTable=reasons.length?reasons.map(x=>`<tr class="reason-${x.status}"><td>${labelStatus(x.status)}</td><td>${esc(x.title)}</td><td>${esc(x.original||'—')}</td><td>${esc(x.current||'—')}</td><td>${esc(x.reason)}</td><td class="plan-source">${esc(x.ref||'—')}</td></tr>`).join(''):'<tr><td colspan="6">자동 비교에서 확인 대상이 추출되지 않았습니다. 실제 급여 제공 적정성은 원본을 확인하세요.</td></tr>';
+ return `<section class="check-panel plan-original-panel" id="panel-plan">
+  <div class="panel-top"><div><h2>장기요양급여 제공계획서 · 원본 양식</h2><p class="check-muted">${esc(doc?.fileName||'장기요양급여 제공계획서 파일을 먼저 등록해 주세요.')}</p></div><button class="ghost-btn" data-step="0">파일 변경</button></div>
+  <div class="plan-meta-cards"><div><small>수급자</small><b>${esc(doc?.person||'미등록')}</b></div><div><small>작성일</small><b>${esc(showDate(doc)||'미추출')}</b></div><div><small>제공 급여항목</small><b>${model.rows.length}건</b></div><div><small>검증 참고사항</small><b>${issues.length}건</b></div></div>
+  <p class="check-muted">원본 급여·세부목표·종합의견 문구를 같은 영역에 표시합니다. <b class="plan-ink-red">빨간 글씨=명확한 모순</b> · <b class="plan-ink-blue">파란 글씨=확인 필요</b>. 초록색은 확인한 값에만 적용합니다.</p>
+  <div class="plan-nav"><a href="#plan-general">①~④ 기본정보</a><a href="#plan-goals">⑤ 세부목표·급여</a><a href="#plan-opinion">⑥ 종합의견</a><a href="#plan-review">검증 사유 ${issues.length}건</a></div>
+  <div class="plan-paper"><div class="plan-paper-banner">장기요양급여 제공 계획서 (주·야간보호)</div>
+  <section id="plan-general"><div class="plan-meta-grid">${planBaseMeta(model)}</div></section>
+  <section id="plan-goals"><h3>⑤ 급여 제공 계획 내용</h3><div class="plan-target"><strong>목표</strong><span>${esc(model.target||'원본 목표 미추출')}</span></div>
+   <div class="plan-paper-scroll"><table class="plan-original-table"><thead><tr><th>장기요양<br>필요영역</th><th>장기요양<br>세부목표</th><th>장기요양<br>필요내용(급여항목)</th><th>세부 제공내용</th><th>횟수</th><th>시간(분)</th><th>작성자</th></tr></thead><tbody>${rows||'<tr><td colspan="7">계획서 급여 항목을 찾지 못했습니다. 1단계에서 해당 엑셀 파일을 등록했는지 확인하세요.</td></tr>'}</tbody></table></div>
+  </section><section id="plan-opinion"><h3>⑥ 종합의견</h3><div class="plan-opinion-box">${renderOpinion}</div><small class="check-muted">원본 위치: ${esc(model.opinionRef||'미추출')}</small></section></div>
+  <section id="plan-review" class="plan-review"><h3>급여·세부목표·종합의견 교차 검증</h3><p class="check-muted">급여 적정성은 욕구사정의 실제 상태와 비교하며, 자동 검색만으로 급여의 추가·삭제를 확정하지 않습니다. 파란 항목은 담당자 확인 후 수정 여부를 결정해 주세요.</p>
+   <div class="assessment-scroll"><table class="check-result-table"><thead><tr><th>판정</th><th>평가항목</th><th>비교 서류의 원문</th><th>현재 계획서</th><th>차이·확인 사항</th><th>엑셀 위치</th></tr></thead><tbody>${reasonTable}</tbody></table></div>
+   <div class="reason-note-wrap"><label for="note-plan">급여제공계획서 확인 사유 및 수정 메모</label><textarea id="note-plan" data-note="plan">${esc(state.notes.plan||'')}</textarea></div></section>
+ </section>`;
+}
+
 function simpleDoc(kind,title){const doc=state.docs[kind],lines=doc?.rows||[],terms=[['낙상',/낙상/],['욕창',/욕창/],['인지',/인지|치매/],['보행',/보행|이동/],['식사',/식사/],['목욕',/목욕/],['복약',/복약|투약|약복용/],['배설',/배변|배뇨|기저귀/]];const reasons=docKeyIssues(kind);return `<section class="check-panel"><div class="panel-top"><div><h2>${title}</h2><p class="check-muted">${doc?esc(doc.fileName):'엑셀 파일이 아직 등록되지 않았습니다.'}</p></div><button class="ghost-btn" data-step="0">파일 변경</button></div><div class="summary-meta"><div><b>수급자</b><strong>${esc(doc?.person||'미확인')}</strong></div><div><b>작성일</b><strong>${esc(showDate(doc)||'미추출')}</strong></div><div><b>엑셀 시트</b><strong>${doc?.sheets.length||0}개</strong></div><div><b>읽은 데이터 행</b><strong>${lines.length}개</strong></div></div><h3>서류별 주요 기록 검색</h3><div class="doc-keywords">${terms.map(([title,re])=>{const hits=lines.filter(l=>re.test(l.text)).slice(0,2);return `<div class="keyword-item"><b>${title}</b><span class="doc-badge">${hits.length?'관련 내용 있음':'확인 필요'}</span></div>`}).join('')}</div><p class="check-muted" style="margin-top:12px">표현이 검색되지 않는 것만으로 오류로 단정하지 않습니다. 서로 다른 서류에 반드시 동일하게 기재할 필요가 없는 항목도 있습니다.</p>${kind==='needs'?renderNeedsCist():''}${renderSimpleReasons(kind,reasons)}</section>`;}
-function allReasons(){return [...['fall','sore'].flatMap(kind=>assessmentReasons(kind).map(r=>({doc:TYPE.find(x=>x[0]===kind)[1],...r}))),...['needs','plan'].flatMap(kind=>docKeyIssues(kind).map(r=>({doc:TYPE.find(x=>x[0]===kind)[1],key:'',...r}))),...needsCistReview().items.map((r,i)=>({doc:'욕구사정 · 인지상태',status:r.status,title:`판단근거 ${i+1}`,reason:`${r.text} / ${r.message} / ${r.basis}`,ref:r.ref,key:''}))];}
+function allReasons(){return [...['fall','sore'].flatMap(kind=>assessmentReasons(kind).map(r=>({doc:TYPE.find(x=>x[0]===kind)[1],...r}))),...docKeyIssues('needs').map(r=>({doc:'욕구사정 평가지',key:'',...r})),...planAllReasons().map(r=>({doc:'장기요양급여 제공계획서',key:r.key||'',...r})),...needsCistReview().items.map((r,i)=>({doc:'욕구사정 · 인지상태',status:r.status,title:`판단근거 ${i+1}`,reason:`${r.text} / ${r.message} / ${r.basis}`,ref:r.ref,key:''}))];}
 function crossMeta(){const docs=Object.values(state.docs),arr=[];const names=[...new Set(docs.map(d=>norm(d.person)).filter(Boolean))];if(names.length>1)arr.push({status:'red',doc:'공통',title:'서류의 수급자명이 서로 다름',reason:docs.map(d=>`${d.name}: ${d.person||'미확인'}`).join(' / '),ref:'각 파일명'});else if(docs.length>1&&names.length===1)arr.push({status:'green',doc:'공통',title:'파일명 수급자명 일치',reason:`${docs.length}개 업로드 파일명에서 ${docs[0]?.person||''} 확인.`,ref:'각 파일명'});
 const dates=docs.map(d=>({name:d.name,date:showDate(d)})).filter(d=>d.date);if(new Set(dates.map(d=>d.date)).size>1)arr.push({status:'blue',doc:'공통',title:'작성·평가일 확인',reason:'서류별 날짜가 다릅니다. 재사정·재평가일에 따라 정상일 수 있으므로 일정과 적용기간을 확인하세요.',ref:dates.map(d=>`${d.name} ${d.date}`).join(' / ')});return arr;}
 function statsHTML(all){const n={red:0,blue:0,green:0};all.forEach(x=>n[x.status]++);return `<div class="check-stats"><div><small>업로드한 서류</small><b>${Object.keys(state.docs).length} / 5</b></div><div><small>불일치</small><b style="color:#b91c1c">${n.red}</b></div><div><small>수정·확인 필요</small><b style="color:#2563eb">${n.blue}</b></div><div><small>선택값 확인</small><b style="color:#15803d">${n.green}</b></div></div>`;}
 function summary(){const results=[...crossMeta(),...allReasons()];return `<section class="check-panel"><div class="panel-top"><div><h2>종합 검증 결과</h2><p class="check-muted">각 평가표 바로 아래의 사유를 모아서 보여줍니다. 수정이 필요한 원본 파일을 확인한 뒤 검토 내용을 기록하세요.</p></div><button type="button" class="check-btn" id="downloadCSV">검증 결과 CSV 다운로드</button></div>${statsHTML(results)}<div style="overflow-x:auto"><table class="check-result-table"><thead><tr><th>판정</th><th>서류</th><th>항목</th><th>원본 점수·기준 선택지</th><th>화면 선택</th><th>검증 사유</th><th>원본 셀</th></tr></thead><tbody>${results.map(r=>`<tr class="reason-${r.status}"><td>${labelStatus(r.status)}</td><td>${esc(r.doc)}</td><td>${esc(r.title)}</td><td>${esc(r.original||'—')}</td><td>${esc(r.current||'—')}</td><td>${esc(r.reason)}</td><td>${esc(r.ref)}</td></tr>`).join('')}</tbody></table></div><div class="download-line"><span class="check-muted">※ 원본과 자동 추출이 다른 경우 실제 평가기록을 우선하여 확인하세요. 파란색은 자동으로 오류 확정한 항목이 아닙니다.</span></div></section>`;}
 function uploads(){return `<section class="check-panel"><div class="panel-top"><div><h2>① 평가서류 업로드</h2><p class="check-muted">서류 5종을 각각 업로드합니다. 파일 분석은 현재 브라우저에서만 이루어지며 서버에 전송하지 않습니다.</p></div><button class="ghost-btn" id="resetAll">전체 초기화</button></div><div class="upload-grid">${TYPE.map(([kind,title],i)=>{const doc=state.docs[kind],error=state.errors[kind];return `<label class="upload-card ${doc?'upload-ok':error?'upload-error':''}"><b>${i+1}. ${title}</b><input type="file" accept=".xls,.xlsx" data-upload="${kind}" aria-label="${title} 업로드"><span class="file-state">${doc?'✓ '+esc(doc.fileName):error?'⚠ '+esc(error):'파일을 선택해 주세요.'}</span></label>`;}).join('')}</div><p class="check-muted" style="margin-top:15px">.xls / .xlsx 지원 · 평가표의 점수를 자동 추출하지 못한 항목은 파란색으로 표시하고 담당자가 직접 확인하도록 했습니다.</p><div class="button-row"><button type="button" class="check-btn" data-step="1">낙상 평가표 확인</button><button type="button" class="ghost-btn" data-step="6">종합 결과 바로 보기</button></div></section>`;}
-function currentBody(){switch(state.step){case 0:return uploads();case 1:return tableFall();case 2:return tableSore();case 3:return cistReferenceOnly();case 4:return needsOriginalForm();case 5:return simpleDoc('plan','장기요양급여 제공계획서');default:return summary();}}
+function currentBody(){switch(state.step){case 0:return uploads();case 1:return tableFall();case 2:return tableSore();case 3:return cistReferenceOnly();case 4:return needsOriginalForm();case 5:return planOriginalForm();default:return summary();}}
 function render(){ $('checkSteps').innerHTML=STEPS.map((name,i)=>{const key=({1:'fall',2:'sore',3:'cog',4:'needs',5:'plan'})[i];const doc=key?state.docs[key]:null;return `<button type="button" data-step="${i}" class="check-step ${state.step===i?'active':''}" ${state.step===i?'aria-current="step"':''}><span class="n">${i+1}</span><span class="name">${name}${doc?'<span class="mini" style="display:block">파일 등록됨</span>':''}</span></button>`}).join('');$('stepBody').innerHTML=currentBody();$('stepPosition').textContent=`${state.step+1} / ${STEPS.length}단계`;$('prevStep').disabled=state.step===0;$('nextStep').disabled=state.step===STEPS.length-1;$('nextStep').textContent=state.step===5?'종합 결과 보기':'다음 단계';}
 function goStep(n){if(!Number.isInteger(n)||n<0||n>=STEPS.length)return;state.step=n;render();const pane=$('checkSteps');if(pane)pane.querySelector('.active')?.scrollIntoView({inline:'nearest',block:'nearest'});$('stepBody')?.scrollIntoView({behavior:'smooth',block:'start'});}
 function setScore(kind,id,score){const list=kind==='fall'?FALL:kind==='sore'?SORE:COG;const row=list.find(x=>x.id===id);if(!row)return;const max=kind==='cog'?row.max:kind==='fall'?4:4;if(score<0||score>max)return;if(kind==='fall'&&row.values[4-score]==null)return;if(kind==='sore'&&!row.values[score-1])return;state.chosen[kind][id]={score,confirmed:true};render();}

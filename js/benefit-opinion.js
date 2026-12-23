@@ -118,10 +118,34 @@ function leftRender(){
  });
 }
 
+// 물리치료와 작업치료는 센터 자동 추천에서 하나의 세트로 취급합니다.
+const THERAPY_PAIR=['물리치료','작업치료'];
+const therapyMember=name=>THERAPY_PAIR.some(x=>norm(x)===norm(name));
+function updateTherapyCheck(d,enabled){
+  if(!d.basic)return;
+  const checks=Array.isArray(d.basic.checks)?d.basic.checks:[];
+  d.basic.checks=enabled?[...new Set([...checks,'물리치료'])]:checks.filter(x=>x!=='물리치료');
+}
+function setTherapyPair(d,enabled){
+  d.provided=(d.provided||[]).filter(x=>!therapyMember(x.name));
+  if(enabled){for(const name of THERAPY_PAIR){const item=catalog.find(c=>norm(c.name)===norm(name));if(item)d.provided.push({...item});}}
+  updateTherapyCheck(d,enabled);
+}
 let autoRules=window.BENEFIT_AUTO_RULES;
 window.benefitAutoRulesChanged=v=>{autoRules=window.mergeBenefitRules(v);};
-function basicRender(){const d=current(),v=d.basic||(d.basic={grade:'',dent:'미착용',food:'일반식',meal:'2',med:'0',checks:[]});const select=(key,label,items)=>`<label style="display:grid;gap:6px">${label}<select data-basic="${key}">${items.map(x=>`<option ${v[key]===x?'selected':''} value="${esc(x)}">${esc(x||'선택하세요')}</option>`).join('')}</select></label>`; $('basicFields').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;padding:18px;background:#f8fafc;border:1px solid #dbe4ef;border-radius:12px">${select('grade','장기요양등급',['','인지지원등급','5등급','4등급','3등급','2등급','1등급'])}${select('dent','틀니',['미착용','완전틀니','부분틀니'])}${select('food','식사형태',['일반식','다진식','죽식'])}${select('meal','식사횟수 (일)',['1','2','3'])}${select('med','복약횟수 (일)',['0','1','2','3','4'])}<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:18px">${['지팡이','워커','휠체어','기저귀','요실금','변비','목욕','보청기'].map(x=>`<label style="display:flex;align-items:center;gap:6px"><input style="width:auto" type="checkbox" data-condition="${x}" ${v.checks.includes(x)?'checked':''}>${x}</label>`).join('')}</div></div>`; $('basicFields').querySelectorAll('[data-basic]').forEach(x=>x.onchange=()=>{v[x.dataset.basic]=x.value;scheduleSave()});$('basicFields').querySelectorAll('[data-condition]').forEach(x=>x.onchange=()=>{v.checks=x.checked?[...new Set([...v.checks,x.dataset.condition])]:v.checks.filter(y=>y!==x.dataset.condition);scheduleSave()});}
-function insertBenefit(d,item){const g=item.group;if(['옷갈아입기','세면하기','양치하기'].includes(g)&&item.name!=='틀니관리')d.provided=d.provided.filter(x=>{const group=x.group||catalog.find(c=>c.name===x.name)?.group;return group!==g||x.name==='틀니관리'});if(!d.provided.some(x=>norm(x.name)===norm(item.name)))d.provided.push(item);}
+function basicRender(){const d=current(),v=d.basic||(d.basic={grade:'',dent:'미착용',food:'일반식',meal:'2',med:'0',checks:[]});const select=(key,label,items)=>`<label style="display:grid;gap:6px">${label}<select data-basic="${key}">${items.map(x=>`<option ${v[key]===x?'selected':''} value="${esc(x)}">${esc(x||'선택하세요')}</option>`).join('')}</select></label>`; $('basicFields').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;padding:18px;background:#f8fafc;border:1px solid #dbe4ef;border-radius:12px">${select('grade','장기요양등급',['','인지지원등급','5등급','4등급','3등급','2등급','1등급'])}${select('dent','틀니',['미착용','완전틀니','부분틀니'])}${select('food','식사형태',['일반식','다진식','죽식'])}${select('meal','식사횟수 (일)',['1','2','3'])}${select('med','복약횟수 (일)',['0','1','2','3','4'])}<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:18px">${['지팡이','워커','휠체어','기저귀','요실금','변비','목욕','물리치료','보청기'].map(x=>`<label style="display:flex;align-items:center;gap:6px"><input style="width:auto" type="checkbox" data-condition="${x}" ${v.checks.includes(x)?'checked':''}>${x}</label>`).join('')}</div><p style="grid-column:1/-1;margin:-4px 0 0;color:#64748b;font-size:12px">물리치료 체크: 물리치료·작업치료 함께 추가 / 체크 해제: 두 급여 모두 제외 (자동 구성 적용 시)</p></div>`; $('basicFields').querySelectorAll('[data-basic]').forEach(x=>x.onchange=()=>{v[x.dataset.basic]=x.value;scheduleSave()});$('basicFields').querySelectorAll('[data-condition]').forEach(x=>x.onchange=()=>{v.checks=x.checked?[...new Set([...v.checks,x.dataset.condition])]:v.checks.filter(y=>y!==x.dataset.condition);
+ if(x.dataset.condition==='물리치료'&&d.autoApplied){
+  setTherapyPair(d,x.checked);
+  rightRender();frequencyRender();goalRender();diffRender();
+  $('autoStatus').textContent=x.checked?'물리치료·작업치료를 함께 추가했습니다.':'물리치료·작업치료를 함께 제외했습니다.';
+ }
+ scheduleSave()});}
+function insertBenefit(d,item){
+ if(therapyMember(item.name)){setTherapyPair(d,true);return;}
+ const g=item.group;
+ if(['옷갈아입기','세면하기','양치하기'].includes(g)&&item.name!=='틀니관리')d.provided=d.provided.filter(x=>{const group=x.group||catalog.find(c=>c.name===x.name)?.group;return group!==g||x.name==='틀니관리'});
+ if(!d.provided.some(x=>norm(x.name)===norm(item.name)))d.provided.push(item);
+}
 function applyAuto(){const d=current(),v=d.basic;if(!v.grade){$('autoStatus').textContent='등급을 선택하세요.';return false;}if(d.provided.length&&!confirm('현재 센터 이용 급여를 자동 추천으로 교체할까요?'))return false;const keys=['공통',v.grade,...v.checks,v.dent,v.food,...(!v.checks.some(x=>['지팡이','워커','휠체어'].includes(x))?['보조기구 없음']:[]),...(Number(v.med)>0?['복약']:[])];let names=[...new Set(keys.flatMap(k=>autoRules[k]||[]))];// 완전틀니: 양치하기 급여는 틀니관리만 추천합니다.
 // 부분틀니: 틀니관리와 양치도구 준비를 함께 추천합니다.
 if(v.dent==='완전틀니'||v.dent==='부분틀니'){
@@ -130,13 +154,21 @@ if(v.dent==='완전틀니'||v.dent==='부분틀니'){
  names.push('틀니관리');
  if(v.dent==='부분틀니')names.push('양치도구 준비');
  names=[...new Set(names)];
-}d.provided=[];for(const name of names)insertBenefit(d,{...catalog.find(c=>c.name===name),name});d.fileName='';d.autoApplied=true;d.quickCounts={...d.quickCounts,'식사하기':v.meal,'약복용':v.med};step=1;render();scheduleSave();return true;}
+}
+// 예전 공통 기본값·관리자 저장값에 두 급여가 포함되어도 체크 조건을 우선 적용합니다.
+names=names.filter(name=>!therapyMember(name));
+if(v.checks.includes('물리치료'))names.push(...THERAPY_PAIR);
+names=[...new Set(names)];
+d.provided=[];for(const name of names)insertBenefit(d,{...catalog.find(c=>c.name===name),name});d.fileName='';d.autoApplied=true;d.quickCounts={...d.quickCounts,'식사하기':v.meal,'약복용':v.med};step=1;render();scheduleSave();return true;}
 $('applyAuto').onclick=applyAuto;
 function planRank(x){const i=catalog.findIndex(c=>norm(c.name)===norm(x.name));return i<0?Number.MAX_SAFE_INTEGER:i;}
 function planSorted(items){return [...items].sort((a,b)=>planRank(a)-planRank(b));}
-function rightRender(){const d=current(),q=norm($('rightSearch').value);const items=planSorted(d.provided).filter(x=>norm(x.name+' '+(x.detail||'')).includes(q));$('rightItems').innerHTML=items.map(x=>`<label class="benefit-row"><input type="checkbox" data-right="${esc(x.name)}" checked><span><b>${esc(x.name)}</b><small>${esc(x.detail||'')}</small></span></label>`).join('')||'<p class="empty">표시할 선택 급여가 없습니다.</p>';$('rightItems').querySelectorAll('[data-right]').forEach(x=>x.onchange=()=>{d.provided=d.provided.filter(v=>v.name!==x.dataset.right);rightRender();frequencyRender();goalRender();diffRender();scheduleSave()});renderAddBenefits();}
+function rightRender(){const d=current(),q=norm($('rightSearch').value);const items=planSorted(d.provided).filter(x=>norm(x.name+' '+(x.detail||'')).includes(q));$('rightItems').innerHTML=items.map(x=>`<label class="benefit-row"><input type="checkbox" data-right="${esc(x.name)}" checked><span><b>${esc(x.name)}</b><small>${esc(x.detail||'')}</small></span></label>`).join('')||'<p class="empty">표시할 선택 급여가 없습니다.</p>';$('rightItems').querySelectorAll('[data-right]').forEach(x=>x.onchange=()=>{if(therapyMember(x.dataset.right)){
+ setTherapyPair(d,false);basicRender();
+}else d.provided=d.provided.filter(v=>v.name!==x.dataset.right);
+rightRender();frequencyRender();goalRender();diffRender();scheduleSave()});renderAddBenefits();}
 function renderAddBenefits(){const d=current(),q=norm($('addBenefitSearch').value),selected=new Set(d.provided.map(x=>norm(x.name)));$('addBenefitItems').innerHTML=planSorted(catalog).filter(x=>!selected.has(norm(x.name))&&norm(x.name+' '+x.group+' '+x.detail).includes(q)).map(x=>`<label class="benefit-row"><input type="checkbox" data-add-benefit="${esc(x.name)}"><span><b>${esc(x.name)}</b><small>${esc(x.detail||'')}</small></span></label>`).join('')||'<p class="empty">추가 가능한 급여가 없습니다.</p>';}
-$('openAddBenefits').onclick=()=>{$('addBenefitPanel').hidden=!$('addBenefitPanel').hidden;renderAddBenefits()};$('addBenefitSearch').oninput=renderAddBenefits;$('confirmAddBenefits').onclick=()=>{const d=current();for(const el of $('addBenefitItems').querySelectorAll('input:checked')){const item=catalog.find(c=>c.name===el.dataset.addBenefit);if(item&&!d.provided.some(x=>norm(x.name)===norm(item.name)))insertBenefit(d,{...item});}$('addBenefitPanel').hidden=true;$('addBenefitSearch').value='';rightRender();frequencyRender();goalRender();diffRender();scheduleSave()};
+$('openAddBenefits').onclick=()=>{$('addBenefitPanel').hidden=!$('addBenefitPanel').hidden;renderAddBenefits()};$('addBenefitSearch').oninput=renderAddBenefits;$('confirmAddBenefits').onclick=()=>{const d=current();for(const el of $('addBenefitItems').querySelectorAll('input:checked')){const item=catalog.find(c=>c.name===el.dataset.addBenefit);if(item&&!d.provided.some(x=>norm(x.name)===norm(item.name)))insertBenefit(d,{...item});}$('addBenefitPanel').hidden=true;$('addBenefitSearch').value='';basicRender();rightRender();frequencyRender();goalRender();diffRender();scheduleSave()};
 
 function parseFrequency(raw){const t=String(raw||'').replace(/\s/g,'');if(t==='필요시'||t==='필요시제공'||t==='수시')return {cycle:'필요시',count:'1'};
 const m=t.match(/^(일|주|월)\s*(\d+)(?:회)?$/);return m?{cycle:m[1],count:m[2]}:{cycle:'일',count:'1'};}
