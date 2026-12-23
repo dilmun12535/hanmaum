@@ -540,6 +540,92 @@ function cistReferenceOnly(){
  const stats=COG.map(r=>{const s=basis.scores[r.id];return `<tr><th>${r.name}</th><td>${s?`${s.score}/${s.max}점`:'원본에서 미추출'}</td><td>${esc(s?.ref||'—')}</td></tr>`}).join('');
  return `<section class="check-panel"><div class="panel-top"><div><h2>인지기능(CIST) — 참고자료</h2><p class="check-muted">이 단계에서는 CIST 점수 자체를 검증하지 않습니다. 업로드된 점수는 ⑤ 욕구사정 인지상태 판단근거와 비교할 때만 사용합니다.</p></div><button class="ghost-btn" data-step="0">파일 변경</button></div><p class="check-muted">${esc(doc?.fileName||'인지선별검사 파일이 아직 등록되지 않았습니다.')}</p><div class="assessment-scroll"><table class="needs-review-table"><thead><tr><th>인지 영역</th><th>원본 점수</th><th>추출 위치</th></tr></thead><tbody>${stats}<tr><th>총점</th><td>${basis.total==null?'미확인':`${basis.total}/30점`}</td><td>${esc(scoreCand(doc,'cog')?.evidence||'원본 합계 별도 확인')}</td></tr></tbody></table></div><p class="check-muted">점수가 추출되지 않으면 ⑤ 단계에서 해당 판단근거를 파란색으로 표시합니다. ④ 단계에는 빨강·초록의 오류 판정을 적용하지 않습니다.</p><div class="button-row" style="margin-top:14px"><button class="check-btn" data-step="4">욕구사정 판단근거 확인으로 이동</button></div></section>`;
 }
+
+/* v6 욕구사정 원본 양식: 1~10 영역, 좌측 목차와 2열 항목표. 원본 엑셀 문구를 그대로 표시. */
+const NEEDS_SECTIONS=[
+ ['영양상태', ['영양상태','식사형태','식사시 문제점','기피식품','소변상태','대변상태','기저귀 착용여부']],
+ ['구강상태',['치아상태','잇몸상태']],
+ ['질병상태',['과거 병력','현 진단명','만성질환','순환기계','신경계','근골격계','정신, 행동장애','호흡기계','만성 신장질환','기타 질환','욕창']],
+ ['신체상태',['수급자 상태','키','체중','옷 벗고 입기','세수하기','양치질하기','식사하기','목욕하기','체위변경 하기','일어나 앉기','옮겨 앉기','화장실 사용하기','몸단장하기']],
+ ['인지상태',['인지영역','지남력','주의력','시공간기능','집행기능','기억력','언어기능','총점','망상','환각','배회','반복적인 행동','부적절한 행동','폭력적 행동','우울','불안']],
+ ['의사소통',['청력상태','의사소통','발음능력']],
+ ['가족 및 환경상태',['동거인','자녀수','주수발자','경제 상태','수발 부담','거주 환경']],
+ ['자원이용 욕구',['진료 병원','정기진료','전화번호','종교활동','지역사회 자원']],
+ ['주관적 욕구',['이용하기를 희망하는 복지용구','수급자 또는 보호자가 희망하는 욕구']],
+ ['총평',['총평','수급자의 기능상태','서비스 제공방향']]
+];
+const NEEDS_SECTION_RE=/^\s*(?:([1-9]|10)\s*[.．]\s*)?(영양상태|구강상태|질병상태|신체상태|인지상태|의사소통|가족\s*및\s*환경상태|자원이용\s*욕구|주관적\s*욕구|총평)\s*$/;
+function needsSectionsByRows(doc){
+ const result=NEEDS_SECTIONS.map(()=>[]);if(!doc)return result;
+ const rows=doc.rows||[];
+ let current=-1;
+ // 엑셀에서 영역 헤더를 순서대로 읽는다. 경계가 불확실할 때도 행을 버리지 않는다.
+ for(const row of rows){
+   const header=row.cells.find(c=>NEEDS_SECTION_RE.test(c.text));
+   if(header){const m=header.text.match(NEEDS_SECTION_RE),key=norm(m?.[2]||'');const idx=NEEDS_SECTIONS.findIndex(a=>norm(a[0])===key);if(idx>=0)current=idx;}
+   if(current>=0)result[current].push(row);
+ }
+ // 헤더가 구조화되지 않은 엑셀은 항목명을 기준으로 행을 재배치한다.
+ if(result.every(a=>!a.length))for(const row of rows){
+   const label=row.cells.slice(0,4).map(c=>c.text).join(' ');
+   const idx=NEEDS_SECTIONS.findIndex(([_,items])=>items.some(k=>label.includes(k)));
+   if(idx>=0)result[idx].push(row);
+ }
+ return result;
+}
+function needsExtractLines(raw){return String(raw||'').split(/\r?\n/).map(t=>t.trim()).filter(Boolean);}
+function needsStatementMarks(doc){
+ const res=new Map();const review=needsCistReview();
+ for(const item of review.items){res.set(item.text.replace(/\s/g,''),item);}
+ return res;
+}
+function needsLineMarkup(raw,marks){
+ return needsExtractLines(raw).map(line=>{
+  const key=line.replace(/^[-•*]\s*/,'').replace(/\s/g,'');const hit=marks.get(key);
+  const cls=hit?'need-ink-'+hit.status:'';
+  const title=hit?` title="${esc(hit.message+' / '+hit.basis)}"`:'';
+  return `<div class="need-raw-line ${cls}"${title}>${esc(line)}${hit?`<span class="need-tiny-mark">${hit.status==='red'?'불일치':hit.status==='green'?'확인':'확인 필요'}</span>`:''}</div>`;
+ }).join('');
+}
+function needsIsChecked(t){return /^(?:☑|✓|✔|■|●|◉|체크|선택|Y|예)$/i.test(t.trim());}
+function needsFormatValue(text,marks){
+ let raw=String(text||'').trim();if(!raw)return '<span class="need-empty">—</span>';
+ return needsLineMarkup(raw,marks);
+}
+function needsSectionRows(rows,sectionNo,marks){
+ const all=[];const seen=new Set();
+ for(const row of rows){
+   const cells=row.cells.filter(c=>c.text&&!NEEDS_SECTION_RE.test(c.text));
+   if(!cells.length)continue;
+   // 입력 엑셀의 행 구성과 텍스트를 변경하지 않고 해당 행 셀에 보존.
+   // 병합 셀 여부를 모를 때는 첫 유효 셀을 항목명으로 사용한다.
+   const label=cells[0].text.trim();
+   const rest=cells.slice(1);
+   if(!label&&rest.length===0)continue;
+   const unique=`${row.sheet}:${row.row}`;if(seen.has(unique))continue;seen.add(unique);
+   let content='';
+   if(rest.length){
+    content=rest.map(c=>`<div class="need-val-cell">${needsFormatValue(c.text,marks)}<span class="need-cell-ref">${esc(row.sheet)}!${esc(c.addr)}</span></div>`).join('');
+   }else if(label.includes('\n')||label.length>65){content=needsFormatValue(label,marks);}
+   else content='<span class="need-empty">기재 내용 확인</span>';
+   const isLong=label.includes('\n')||label.length>65;
+   all.push(`<tr class="needs-source-row" id="needs-source-${sectionNo}-${row.row}"><th>${isLong?'판단근거':esc(label)}</th><td>${content}</td></tr>`);
+ }
+ return all.length?all.join(''):'<tr><td colspan="2" class="need-empty-row">원본에서 해당 영역의 값을 찾지 못했습니다. 엑셀 시트의 항목 구성을 확인해 주세요.</td></tr>';
+}
+function needsCistCallouts(secIndex,marks){
+ if(secIndex!==4)return '';
+ const review=needsCistReview();
+ if(!review.items.length)return `<div class="needs-form-note">인지상태 판단근거 문구를 원본에서 확인하지 못했습니다. CIST 파일과 욕구사정 파일을 확인해 주세요.</div>`;
+ const items=review.items.map(item=>`<div class="need-judgement ${'need-ink-'+item.status}"><span>- ${esc(item.text)}</span><small>${esc(item.basis)} · ${esc(item.message)}</small></div>`).join('');
+ return `<div class="needs-original-judgement"><b>인지상태 판단근거 — CIST 교차 확인</b><div>${items}</div></div>`;
+}
+function needsOriginalForm(){
+ const doc=state.docs.needs,marks=needsStatementMarks(doc),sections=needsSectionsByRows(doc);
+ const body=NEEDS_SECTIONS.map(([name],i)=>`<article class="needs-form-area" id="needs-area-${i}"><div class="needs-form-area-title"><strong>${i+1}. ${esc(name)}</strong><span>${sections[i].length?`${sections[i].length}개 원본 데이터 행`:'원본 항목 미추출'}</span></div><table class="needs-source-table"><tbody>${needsSectionRows(sections[i],i,marks)}</tbody></table>${needsCistCallouts(i,marks)}</article>`).join('');
+ const count=needsCistReview().items.reduce((a,i)=>(a[i.status]=(a[i.status]||0)+1,a),{red:0,blue:0,green:0});
+ return `<section class="check-panel needs-form-panel"><div class="panel-top"><div><h2>욕구사정 평가지 · 원본 양식 보기</h2><p class="check-muted">${esc(doc?.fileName||'욕구사정 엑셀 파일을 등록해 주세요.')}</p></div><button class="ghost-btn" data-step="0">파일 변경</button></div><p class="check-muted">원본의 항목명·내용을 그대로 표에 배치합니다. <b class="need-ink-red">빨간 글씨는 모순</b>, <b class="need-ink-blue">파란 글씨는 확인 필요</b>이며 해당 문장만 강조합니다. 원본 엑셀의 체크 상태를 판독하지 못한 칸은 임의 선택하지 않습니다.</p><div class="needs-form-wrap"><nav class="needs-form-nav"><div class="needs-nav-intro">✳ 필수<br><small>작성 항목 확인</small></div>${NEEDS_SECTIONS.map(([name],i)=>`<a href="#needs-area-${i}" class="needs-nav-link">${i+1}. ${esc(name)}</a>`).join('')}<div class="needs-nav-count">인지 문구 검토<br><span class="need-ink-red">불일치 ${count.red}</span><br><span class="need-ink-blue">확인 ${count.blue}</span></div></nav><div class="needs-form-two-cols">${body}</div></div></section>`;
+}
 function simpleDoc(kind,title){const doc=state.docs[kind],lines=doc?.rows||[],terms=[['낙상',/낙상/],['욕창',/욕창/],['인지',/인지|치매/],['보행',/보행|이동/],['식사',/식사/],['목욕',/목욕/],['복약',/복약|투약|약복용/],['배설',/배변|배뇨|기저귀/]];const reasons=docKeyIssues(kind);return `<section class="check-panel"><div class="panel-top"><div><h2>${title}</h2><p class="check-muted">${doc?esc(doc.fileName):'엑셀 파일이 아직 등록되지 않았습니다.'}</p></div><button class="ghost-btn" data-step="0">파일 변경</button></div><div class="summary-meta"><div><b>수급자</b><strong>${esc(doc?.person||'미확인')}</strong></div><div><b>작성일</b><strong>${esc(showDate(doc)||'미추출')}</strong></div><div><b>엑셀 시트</b><strong>${doc?.sheets.length||0}개</strong></div><div><b>읽은 데이터 행</b><strong>${lines.length}개</strong></div></div><h3>서류별 주요 기록 검색</h3><div class="doc-keywords">${terms.map(([title,re])=>{const hits=lines.filter(l=>re.test(l.text)).slice(0,2);return `<div class="keyword-item"><b>${title}</b><span class="doc-badge">${hits.length?'관련 내용 있음':'확인 필요'}</span></div>`}).join('')}</div><p class="check-muted" style="margin-top:12px">표현이 검색되지 않는 것만으로 오류로 단정하지 않습니다. 서로 다른 서류에 반드시 동일하게 기재할 필요가 없는 항목도 있습니다.</p>${kind==='needs'?renderNeedsCist():''}${renderSimpleReasons(kind,reasons)}</section>`;}
 function allReasons(){return [...['fall','sore'].flatMap(kind=>assessmentReasons(kind).map(r=>({doc:TYPE.find(x=>x[0]===kind)[1],...r}))),...['needs','plan'].flatMap(kind=>docKeyIssues(kind).map(r=>({doc:TYPE.find(x=>x[0]===kind)[1],key:'',...r}))),...needsCistReview().items.map((r,i)=>({doc:'욕구사정 · 인지상태',status:r.status,title:`판단근거 ${i+1}`,reason:`${r.text} / ${r.message} / ${r.basis}`,ref:r.ref,key:''}))];}
 function crossMeta(){const docs=Object.values(state.docs),arr=[];const names=[...new Set(docs.map(d=>norm(d.person)).filter(Boolean))];if(names.length>1)arr.push({status:'red',doc:'공통',title:'서류의 수급자명이 서로 다름',reason:docs.map(d=>`${d.name}: ${d.person||'미확인'}`).join(' / '),ref:'각 파일명'});else if(docs.length>1&&names.length===1)arr.push({status:'green',doc:'공통',title:'파일명 수급자명 일치',reason:`${docs.length}개 업로드 파일명에서 ${docs[0]?.person||''} 확인.`,ref:'각 파일명'});
@@ -547,7 +633,7 @@ const dates=docs.map(d=>({name:d.name,date:showDate(d)})).filter(d=>d.date);if(n
 function statsHTML(all){const n={red:0,blue:0,green:0};all.forEach(x=>n[x.status]++);return `<div class="check-stats"><div><small>업로드한 서류</small><b>${Object.keys(state.docs).length} / 5</b></div><div><small>불일치</small><b style="color:#b91c1c">${n.red}</b></div><div><small>수정·확인 필요</small><b style="color:#2563eb">${n.blue}</b></div><div><small>선택값 확인</small><b style="color:#15803d">${n.green}</b></div></div>`;}
 function summary(){const results=[...crossMeta(),...allReasons()];return `<section class="check-panel"><div class="panel-top"><div><h2>종합 검증 결과</h2><p class="check-muted">각 평가표 바로 아래의 사유를 모아서 보여줍니다. 수정이 필요한 원본 파일을 확인한 뒤 검토 내용을 기록하세요.</p></div><button type="button" class="check-btn" id="downloadCSV">검증 결과 CSV 다운로드</button></div>${statsHTML(results)}<div style="overflow-x:auto"><table class="check-result-table"><thead><tr><th>판정</th><th>서류</th><th>항목</th><th>원본 점수·기준 선택지</th><th>화면 선택</th><th>검증 사유</th><th>원본 셀</th></tr></thead><tbody>${results.map(r=>`<tr class="reason-${r.status}"><td>${labelStatus(r.status)}</td><td>${esc(r.doc)}</td><td>${esc(r.title)}</td><td>${esc(r.original||'—')}</td><td>${esc(r.current||'—')}</td><td>${esc(r.reason)}</td><td>${esc(r.ref)}</td></tr>`).join('')}</tbody></table></div><div class="download-line"><span class="check-muted">※ 원본과 자동 추출이 다른 경우 실제 평가기록을 우선하여 확인하세요. 파란색은 자동으로 오류 확정한 항목이 아닙니다.</span></div></section>`;}
 function uploads(){return `<section class="check-panel"><div class="panel-top"><div><h2>① 평가서류 업로드</h2><p class="check-muted">서류 5종을 각각 업로드합니다. 파일 분석은 현재 브라우저에서만 이루어지며 서버에 전송하지 않습니다.</p></div><button class="ghost-btn" id="resetAll">전체 초기화</button></div><div class="upload-grid">${TYPE.map(([kind,title],i)=>{const doc=state.docs[kind],error=state.errors[kind];return `<label class="upload-card ${doc?'upload-ok':error?'upload-error':''}"><b>${i+1}. ${title}</b><input type="file" accept=".xls,.xlsx" data-upload="${kind}" aria-label="${title} 업로드"><span class="file-state">${doc?'✓ '+esc(doc.fileName):error?'⚠ '+esc(error):'파일을 선택해 주세요.'}</span></label>`;}).join('')}</div><p class="check-muted" style="margin-top:15px">.xls / .xlsx 지원 · 평가표의 점수를 자동 추출하지 못한 항목은 파란색으로 표시하고 담당자가 직접 확인하도록 했습니다.</p><div class="button-row"><button type="button" class="check-btn" data-step="1">낙상 평가표 확인</button><button type="button" class="ghost-btn" data-step="6">종합 결과 바로 보기</button></div></section>`;}
-function currentBody(){switch(state.step){case 0:return uploads();case 1:return tableFall();case 2:return tableSore();case 3:return cistReferenceOnly();case 4:return simpleDoc('needs','욕구사정 평가지');case 5:return simpleDoc('plan','장기요양급여 제공계획서');default:return summary();}}
+function currentBody(){switch(state.step){case 0:return uploads();case 1:return tableFall();case 2:return tableSore();case 3:return cistReferenceOnly();case 4:return needsOriginalForm();case 5:return simpleDoc('plan','장기요양급여 제공계획서');default:return summary();}}
 function render(){ $('checkSteps').innerHTML=STEPS.map((name,i)=>{const key=({1:'fall',2:'sore',3:'cog',4:'needs',5:'plan'})[i];const doc=key?state.docs[key]:null;return `<button type="button" data-step="${i}" class="check-step ${state.step===i?'active':''}" ${state.step===i?'aria-current="step"':''}><span class="n">${i+1}</span><span class="name">${name}${doc?'<span class="mini" style="display:block">파일 등록됨</span>':''}</span></button>`}).join('');$('stepBody').innerHTML=currentBody();$('stepPosition').textContent=`${state.step+1} / ${STEPS.length}단계`;$('prevStep').disabled=state.step===0;$('nextStep').disabled=state.step===STEPS.length-1;$('nextStep').textContent=state.step===5?'종합 결과 보기':'다음 단계';}
 function goStep(n){if(!Number.isInteger(n)||n<0||n>=STEPS.length)return;state.step=n;render();const pane=$('checkSteps');if(pane)pane.querySelector('.active')?.scrollIntoView({inline:'nearest',block:'nearest'});$('stepBody')?.scrollIntoView({behavior:'smooth',block:'start'});}
 function setScore(kind,id,score){const list=kind==='fall'?FALL:kind==='sore'?SORE:COG;const row=list.find(x=>x.id===id);if(!row)return;const max=kind==='cog'?row.max:kind==='fall'?4:4;if(score<0||score>max)return;if(kind==='fall'&&row.values[4-score]==null)return;if(kind==='sore'&&!row.values[score-1])return;state.chosen[kind][id]={score,confirmed:true};render();}
