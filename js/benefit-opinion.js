@@ -121,6 +121,30 @@ function leftRender(){
 // 물리치료와 작업치료는 센터 자동 추천에서 하나의 세트로 취급합니다.
 const THERAPY_PAIR=['물리치료','작업치료'];
 const therapyMember=name=>THERAPY_PAIR.some(x=>norm(x)===norm(name));
+// 도보 등하원: 송영서비스를 유지하되 '필요시 / 1회 / 30분'으로 지정합니다.
+// 도보 체크를 해제하면 이전에 입력한 횟수·시간(또는 관리자 기본값)을 복원합니다.
+const WALK_SHUTTLE_NAME='송영서비스';
+const WALK_SHUTTLE_FREQUENCY={cycle:'필요시',count:'1',minutes:'30'};
+function syncWalkingShuttleFrequency(d,enabled){
+  if(!d)return;
+  d.frequencies=d.frequencies||{};
+  if(enabled){
+    if(!d.walkShuttleApplied){
+      d.walkShuttlePrevious=Object.prototype.hasOwnProperty.call(d.frequencies,WALK_SHUTTLE_NAME)
+        ? {...d.frequencies[WALK_SHUTTLE_NAME]} : null;
+    }
+    d.frequencies[WALK_SHUTTLE_NAME]={...d.frequencies[WALK_SHUTTLE_NAME],...WALK_SHUTTLE_FREQUENCY};
+    d.walkShuttleApplied=true;
+  }else if(d.walkShuttleApplied){
+    if(d.walkShuttlePrevious!==null&&d.walkShuttlePrevious!==undefined){
+      d.frequencies[WALK_SHUTTLE_NAME]={...d.walkShuttlePrevious};
+    }else{
+      delete d.frequencies[WALK_SHUTTLE_NAME];
+    }
+    delete d.walkShuttlePrevious;
+    d.walkShuttleApplied=false;
+  }
+}
 function updateTherapyCheck(d,enabled){
   if(!d.basic)return;
   const checks=Array.isArray(d.basic.checks)?d.basic.checks:[];
@@ -133,11 +157,20 @@ function setTherapyPair(d,enabled){
 }
 let autoRules=window.BENEFIT_AUTO_RULES;
 window.benefitAutoRulesChanged=v=>{autoRules=window.mergeBenefitRules(v);};
-function basicRender(){const d=current(),v=d.basic||(d.basic={grade:'',dent:'미착용',food:'일반식',meal:'2',med:'0',checks:[]});const select=(key,label,items)=>`<label style="display:grid;gap:6px">${label}<select data-basic="${key}">${items.map(x=>`<option ${v[key]===x?'selected':''} value="${esc(x)}">${esc(x||'선택하세요')}</option>`).join('')}</select></label>`; $('basicFields').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;padding:18px;background:#f8fafc;border:1px solid #dbe4ef;border-radius:12px">${select('grade','장기요양등급',['','인지지원등급','5등급','4등급','3등급','2등급','1등급'])}${select('dent','틀니',['미착용','완전틀니','부분틀니'])}${select('food','식사형태',['일반식','다진식','죽식'])}${select('meal','식사횟수 (일)',['1','2','3'])}${select('med','복약횟수 (일)',['0','1','2','3','4'])}<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:18px">${['지팡이','워커','휠체어','기저귀','요실금','변비','목욕','물리치료','보청기'].map(x=>`<label style="display:flex;align-items:center;gap:6px"><input style="width:auto" type="checkbox" data-condition="${x}" ${v.checks.includes(x)?'checked':''}>${x}</label>`).join('')}</div><p style="grid-column:1/-1;margin:-4px 0 0;color:#64748b;font-size:12px">물리치료 체크: 물리치료·작업치료 함께 추가 / 체크 해제: 두 급여 모두 제외 (자동 구성 적용 시)</p></div>`; $('basicFields').querySelectorAll('[data-basic]').forEach(x=>x.onchange=()=>{v[x.dataset.basic]=x.value;scheduleSave()});$('basicFields').querySelectorAll('[data-condition]').forEach(x=>x.onchange=()=>{v.checks=x.checked?[...new Set([...v.checks,x.dataset.condition])]:v.checks.filter(y=>y!==x.dataset.condition);
+function basicRender(){const d=current(),v=d.basic||(d.basic={grade:'',dent:'미착용',food:'일반식',meal:'2',med:'0',checks:[]});const select=(key,label,items)=>`<label style="display:grid;gap:6px">${label}<select data-basic="${key}">${items.map(x=>`<option ${v[key]===x?'selected':''} value="${esc(x)}">${esc(x||'선택하세요')}</option>`).join('')}</select></label>`; $('basicFields').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;padding:18px;background:#f8fafc;border:1px solid #dbe4ef;border-radius:12px">${select('grade','장기요양등급',['','인지지원등급','5등급','4등급','3등급','2등급','1등급'])}${select('dent','틀니',['미착용','완전틀니','부분틀니'])}${select('food','식사형태',['일반식','다진식','죽식'])}${select('meal','식사횟수 (일)',['1','2','3'])}${select('med','복약횟수 (일)',['0','1','2','3','4'])}<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:18px">${['지팡이','워커','휠체어','도보','기저귀','요실금','변비','목욕','물리치료','보청기'].map(x=>`<label style="display:flex;align-items:center;gap:6px"><input style="width:auto" type="checkbox" data-condition="${x}" ${v.checks.includes(x)?'checked':''}>${x}</label>`).join('')}</div><p style="grid-column:1/-1;margin:-4px 0 0;color:#64748b;font-size:12px">물리치료 체크: 물리치료·작업치료 함께 추가 / 해제 시 함께 제외 · 도보 체크: 송영서비스 필요시 / 1회 / 30분 (해제하면 기존 설정 복원)</p></div>`; $('basicFields').querySelectorAll('[data-basic]').forEach(x=>x.onchange=()=>{v[x.dataset.basic]=x.value;scheduleSave()});$('basicFields').querySelectorAll('[data-condition]').forEach(x=>x.onchange=()=>{v.checks=x.checked?[...new Set([...v.checks,x.dataset.condition])]:v.checks.filter(y=>y!==x.dataset.condition);
  if(x.dataset.condition==='물리치료'&&d.autoApplied){
   setTherapyPair(d,x.checked);
   rightRender();frequencyRender();goalRender();diffRender();
   $('autoStatus').textContent=x.checked?'물리치료·작업치료를 함께 추가했습니다.':'물리치료·작업치료를 함께 제외했습니다.';
+ }
+ if(x.dataset.condition==='도보'){
+  syncWalkingShuttleFrequency(d,x.checked);
+  if(x.checked&&d.autoApplied&&!d.provided.some(item=>norm(item.name)===norm(WALK_SHUTTLE_NAME))){
+    const service=catalog.find(item=>norm(item.name)===norm(WALK_SHUTTLE_NAME));
+    if(service)d.provided.push({...service});
+  }
+  if(d.autoApplied){rightRender();frequencyRender();goalRender();diffRender();}
+  $('autoStatus').textContent=x.checked?'도보 선택: 송영서비스를 필요시 / 1회 / 30분으로 적용했습니다.':'도보 해제: 송영서비스의 기존 횟수·시간 설정을 복원했습니다.';
  }
  scheduleSave()});}
 function insertBenefit(d,item){
@@ -158,7 +191,10 @@ if(v.dent==='완전틀니'||v.dent==='부분틀니'){
 // 예전 공통 기본값·관리자 저장값에 두 급여가 포함되어도 체크 조건을 우선 적용합니다.
 names=names.filter(name=>!therapyMember(name));
 if(v.checks.includes('물리치료'))names.push(...THERAPY_PAIR);
+// 도보 이용 시에도 송영서비스 자체는 유지하고, 제공 시점·시간만 조정합니다.
+if(v.checks.includes('도보'))names.push(WALK_SHUTTLE_NAME);
 names=[...new Set(names)];
+syncWalkingShuttleFrequency(d,v.checks.includes('도보'));
 d.provided=[];for(const name of names)insertBenefit(d,{...catalog.find(c=>c.name===name),name});d.fileName='';d.autoApplied=true;d.quickCounts={...d.quickCounts,'식사하기':v.meal,'약복용':v.med};step=1;render();scheduleSave();return true;}
 $('applyAuto').onclick=applyAuto;
 function planRank(x){const i=catalog.findIndex(c=>norm(c.name)===norm(x.name));return i<0?Number.MAX_SAFE_INTEGER:i;}
@@ -193,6 +229,7 @@ function groupedProvided(d){
 }
 function frequencyRender(){
  const d=current(), container=$('frequencyItems');
+ syncWalkingShuttleFrequency(d,Array.isArray(d.basic?.checks)&&d.basic.checks.includes('도보'));
  const groups=groupedProvided(d);
  const quickNames=["식사하기","약복용"];
  const quick=d.quickCounts||(d.quickCounts={});
@@ -203,11 +240,13 @@ function frequencyRender(){
   const manualCount=quickNames.includes(x.name)&&quick[x.name]!==undefined&&quick[x.name]!==""?quick[x.name]:v.count;
   const count=manualCount!==undefined && manualCount!==null && String(manualCount).trim()!=='' ? manualCount : (def.count??original.count);
   const minutes=v.minutes??def.minutes??x.minutes??'10';
+  const walkingTransport=d.basic?.checks?.includes('도보')&&norm(x.name)===norm(WALK_SHUTTLE_NAME);
+  const locked=walkingTransport?'disabled title="도보 체크 시 송영서비스는 필요시 / 1회 / 30분으로 적용됩니다."':'';
   const group=x.serviceType||'주야간보호';
   const code=goalCodes.get(norm(x.name))||x.code||x.goalCode||'';
-  return `<tr><td class="frequency-status">${i+1}</td><td class="frequency-code">${esc(code)}</td><td class="frequency-service">${esc(group)}</td><th scope="row">${esc(x.name)}</th><td><select aria-label="${esc(x.name)} 주기" data-cycle="${esc(x.name)}">${['일','주','월','필요시'].map(z=>`<option value="${z}" ${cycle===z?'selected':''}>${z}</option>`).join('')}</select></td><td><input aria-label="${esc(x.name)} 횟수" type="number" min="0" step="1" inputmode="numeric" data-count="${esc(x.name)}" value="${esc(count)}"></td><td><input aria-label="${esc(x.name)} 시간(분)" type="number" min="0" step="1" inputmode="numeric" data-minutes="${esc(x.name)}" value="${esc(minutes)}"></td></tr>`;
+  return `<tr${walkingTransport?' style="background:#eff6ff"':''}><td class="frequency-status">${i+1}</td><td class="frequency-code">${esc(code)}</td><td class="frequency-service">${esc(group)}</td><th scope="row">${esc(x.name)}${walkingTransport?'<small style="display:block;color:#2563eb;margin-top:4px;font-weight:500">도보: 필요시 30분 자동 적용</small>':''}</th><td><select aria-label="${esc(x.name)} 주기" data-cycle="${esc(x.name)}" ${locked}>${['일','주','월','필요시'].map(z=>`<option value="${z}" ${cycle===z?'selected':''}>${z}</option>`).join('')}</select></td><td><input aria-label="${esc(x.name)} 횟수" type="number" min="0" step="1" inputmode="numeric" data-count="${esc(x.name)}" value="${esc(count)}" ${locked}></td><td><input aria-label="${esc(x.name)} 시간(분)" type="number" min="0" step="1" inputmode="numeric" data-minutes="${esc(x.name)}" value="${esc(minutes)}" ${locked}></td></tr>`;
  });
- container.innerHTML=rows.length?`<div class="frequency-table-wrap"><table class="frequency-plan-table"><colgroup><col style="width:5%"><col style="width:9%"><col style="width:15%"><col><col style="width:10%"><col style="width:10%"><col style="width:11%"></colgroup><thead><tr><th>NO</th><th>세부 목표 코드</th><th>급여종류</th><th>필요내용그룹</th><th>주기</th><th>횟수</th><th>시간 (분)</th></tr></thead><tbody>${rows.join('')}</tbody></table></div><p class="frequency-note">같은 필요내용그룹은 한 줄로 표시됩니다. 관리자 기본값이 자동 적용됩니다. 식사하기·약복용 등 직접 입력한 횟수가 우선 적용되며 현재 계획서에만 저장됩니다. 횟수를 비우면 기본값으로 돌아갑니다.</p>`:'<p class="empty">2단계에서 센터 계획서를 업로드하세요.</p>';
+ container.innerHTML=rows.length?`<div class="frequency-table-wrap"><table class="frequency-plan-table"><colgroup><col style="width:5%"><col style="width:9%"><col style="width:15%"><col><col style="width:10%"><col style="width:10%"><col style="width:11%"></colgroup><thead><tr><th>NO</th><th>세부 목표 코드</th><th>급여종류</th><th>필요내용그룹</th><th>주기</th><th>횟수</th><th>시간 (분)</th></tr></thead><tbody>${rows.join('')}</tbody></table></div><p class="frequency-note">같은 필요내용그룹은 한 줄로 표시됩니다. 관리자 기본값이 자동 적용됩니다. 식사하기·약복용 등 직접 입력한 횟수가 우선 적용되며 현재 계획서에만 저장됩니다. 도보를 체크하면 송영서비스가 필요시 / 1회 / 30분으로 고정되고 해제 시 기존 설정으로 돌아갑니다. 횟수를 비우면 기본값으로 돌아갑니다.</p>`:'<p class="empty">2단계에서 센터 계획서를 업로드하세요.</p>';
  const quickBox=document.createElement('section');
  quickBox.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:14px 28px;background:#f8fafc;border:1px solid #d6e0ef;border-radius:10px;padding:14px 18px;margin:12px 0 16px';
  quickBox.innerHTML=`<div style="flex:1 1 220px;min-width:180px"><strong style="font-size:15px;color:#172b4d">식사 · 복약 횟수</strong><small style="display:block;margin-top:5px;color:#64748b;font-size:12px;line-height:1.5">미입력 시 관리자 기본값 적용</small></div><div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px">${quickNames.map((name,i)=>`<label style="display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;color:#334155;white-space:nowrap">${i===0?'식사':'복약'}<span style="display:flex;align-items:center;gap:8px"><input style="box-sizing:border-box;width:96px;min-width:0;height:38px;padding:6px 10px;border:1px solid #c5d3e5;border-radius:7px;background:#fff;color:#172b4d;font:inherit;text-align:center;outline-color:#2563eb" type="number" min="0" step="1" inputmode="numeric" data-quick-count="${name}" placeholder="기본값" value="${esc(quick[name]??'')}"><span style="font-size:13px;font-weight:400;color:#64748b">회/일</span></span></label>`).join('')}</div>`;
