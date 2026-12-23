@@ -1,4 +1,4 @@
-/* 한마음 주간보호센터 - 평가서류 교차 검증 v3 - 검증근거 명확화
+/* 한마음 주간보호센터 - 평가서류 교차 검증 v4 - 욕구사정·급여계획서 낙상교차검증
  * 브라우저 내부에서만 처리. 검증 사유는 각 평가표 바로 아래에 표시.
  * 빨강: 근거 있는 불일치 / 파랑: 확인 또는 수정 필요 / 초록: 실제 확인한 선택.
  */
@@ -66,7 +66,7 @@ const COG_DETAILS=[
   {id:'naming3',domain:'language',category:'이름대기',question:'세 번째 그림 - 대상자 반응',max:1,side:'right'},
   {id:'understand',domain:'language',category:'이해력',question:'예문',max:1,side:'right'}
 ];
-const state={step:0,docs:{},chosen:{fall:{},sore:{},cog:{}},cogDetail:{},notes:{fall:'',sore:'',cog:'',needs:'',plan:''},errors:{},rowCandidates:{},scoreCandidates:{}};
+const state={step:0,docs:{},chosen:{fall:{},sore:{},cog:{}},cogDetail:{},notes:{fall:'',sore:'',cog:'',needs:'',plan:''},errors:{},rowCandidates:{},scoreCandidates:{},wheelchairChecked:false};
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=v=>String(v??'').replace(/\s+/g,'').replace(/[()[\]·:：/]/g,'').toLowerCase();
@@ -94,7 +94,7 @@ function textRows(wb){
  return out;
 }
 
-async function importFile(type,f){if(!f){delete state.docs[type];delete state.errors[type];return;}if(!/\.xlsx?$/i.test(f.name))throw Error('xls 또는 xlsx 형식만 올릴 수 있습니다.');if(!window.XLSX)throw Error('엑셀 분석 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요.');const buf=await f.arrayBuffer();const wb=XLSX.read(buf,{type:'array',cellDates:false,cellStyles:true});const rows=textRows(wb);if(!rows.length)throw Error('읽을 수 있는 데이터가 없습니다.');state.docs[type]={type,name:TYPE.find(x=>x[0]===type)[1],fileName:f.name,person:fileNamePerson(f.name),rows,sheets:wb.SheetNames,content:rows.map(r=>r.text).join('\n')};delete state.errors[type];state.chosen[type]&&(state.chosen[type]={});if(type==='cog')state.cogDetail={};}
+async function importFile(type,f){if(!f){delete state.docs[type];delete state.errors[type];return;}if(!/\.xlsx?$/i.test(f.name))throw Error('xls 또는 xlsx 형식만 올릴 수 있습니다.');if(!window.XLSX)throw Error('엑셀 분석 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요.');const buf=await f.arrayBuffer();const wb=XLSX.read(buf,{type:'array',cellDates:false,cellStyles:true});const rows=textRows(wb);if(!rows.length)throw Error('읽을 수 있는 데이터가 없습니다.');state.docs[type]={type,name:TYPE.find(x=>x[0]===type)[1],fileName:f.name,person:fileNamePerson(f.name),rows,sheets:wb.SheetNames,content:rows.map(r=>r.text).join('\n')};delete state.errors[type];state.chosen[type]&&(state.chosen[type]={});if(type==='cog')state.cogDetail={};if(type==='needs'||type==='fall')state.wheelchairChecked=false;}
 /* 작성일/평가일 바로 다음 셀만 읽음. 급여개시일을 평가일로 오인하던 문제 방지. */
 function dateLabeled(doc,pattern){
  if(!doc)return null;
@@ -212,13 +212,136 @@ function rowSourceLabel(doc,row){
  return `항목명: ${sourceCellLabel(r,c)}`;
 }
 
+/*
+ * 낙상위험도 원본 점수와 욕구사정 판단근거·급여제공계획서를 교차검증.
+ * 환자의 상태를 임의로 결정하지 않기 위해 판단근거/직접 선택 흔적이 없는 경우에는 파란색(확인 필요).
+ * 원본은 수정하지 않으며 사용자 지정 검증 규칙에 의한 비교 결과만 표시한다.
+ */
+function needsJudgement(){
+ const doc=state.docs.needs;if(!doc)return null;
+ const evidence=[];
+ for(const row of doc.rows){
+  const label=row.cells.find(c=>/^(?:판단\s*근거|종합\s*의견|판단근거사항)$/.test(c.text.trim()));
+  if(!label)continue;
+  const adjacent=row.cells.filter(c=>c.col>label.col&&c.text.trim()&&c.text.trim()!==label.text);
+  for(const c of adjacent)evidence.push({text:c.text,ref:cellRef(row,c)});
+  if(adjacent.length===0){
+   for(const r of doc.rows.filter(r=>r.sheet===row.sheet&&r.row>row.row&&r.row<=row.row+5)){
+    if(r.cells.some(c=>/^\s*(기타|평가|작성|판정|수급자명)\s*$/.test(c.text))&&r.row>row.row+1)break;
+    for(const c of r.cells)if(c.text.length>12)evidence.push({text:c.text,ref:cellRef(r,c)});
+   }
+  }
+ }
+ const uniq=new Map(evidence.map(e=>[e.ref,e]));
+ return uniq.size?{entries:[...uniq.values()],text:[...uniq.values()].map(e=>e.text).join('\n')}:null;
+}
+function textProof(evidence,re){
+ if(!evidence)return null;
+ const src=evidence.entries.find(e=>re.test(e.text));
+ if(!src)return null;
+ const sentences=src.text.split(/\n|(?=\s*[-*]\s+)/).map(x=>x.trim()).filter(Boolean);
+ const relevant=sentences.find(x=>re.test(x))||src.text;
+ return {text:relevant.slice(0,180),ref:src.ref};
+}
+function positiveMention(text,re){
+ const lines=String(text||'').split(/\n|(?=\s*[-*]\s+)/).map(v=>v.trim()).filter(Boolean);
+ return lines.some(line=>re.test(line)&&!/(?:없으심|없음|해당\s*없음|미사용|사용하지\s*않|착용하지\s*않|진단\s*없음|과거력\s*없음)/.test(line));
+}
+function checkedHint(cell){return /[☑✅✔✓☒]/.test(String(cell?.text||''));}
+function needsActivityScore(){
+ const doc=state.docs.needs;if(!doc)return null;
+ const matched=[];
+ for(const row of doc.rows){
+  const label=row.cells.find(c=>/^(?:일어나\s*앉기|옮겨\s*앉기)$/.test(c.text.replace(/\s+/g,'')));
+  if(!label)continue;
+  const after=row.cells.filter(c=>c.col>label.col);
+  for(let i=0;i<after.length;i++){
+   const c=after[i],text=c.text.replace(/\s+/g,'');
+   if(!/(완전도움|부분도움)/.test(text))continue;
+   const checked=checkedHint(c)||checkedHint(after[i+1])&&after[i+1].col===c.col+1;
+   if(!checked)continue;
+   matched.push({score:text.includes('완전도움')?4:3,ref:cellRef(row,c),label:label.text,kind:text.includes('완전도움')?'완전도움':'부분도움'});
+  }
+ }
+ if(!matched.length)return null;
+ const top=matched.sort((a,b)=>b.score-a.score)[0];
+ return {score:top.score,reason:`욕구사정의 ${matched.map(m=>`${m.label} ${m.kind}`).join(', ')} 선택 표시를 확인했습니다.`,ref:matched.map(m=>m.ref).join(' · '),confidence:'high'};
+}
+function medCountFromJudgement(j){
+ if(!j)return null;
+ const text=j.text;
+ /* 요약에 열거된 약의 종류가 있으면 요약을 우선 채택하여 중복 계수를 피함. */
+ const summary=text.match(/(?:^|\n)\s*\*?\s*현재\s+([^\n]{2,180}?)\s*약(?:을|을\s*계속)?\s*(?:복용|드시|먹고)/m);
+ if(summary){
+  const list=summary[1].replace(/(?:계속|지속적(?:으로)?|현재|관련|처방받은)/g,'').split(/[,，、]|\s+및\s+|\s+와\s+|\s+과\s+/).map(x=>x.trim()).filter(x=>x.length>1);
+  if(list.length>=1){const src=textProof(j,/(?:현재\s+).{2,180}?약(?:을)?\s*(?:복용|드시|먹고)/);return {count:list.length,ref:src?.ref||'판단근거',text:summary[0].trim(),confidence:'high'};}
+ }
+ /* 각 질병별 복약 문장이 구분되어 있으면 서로 다른 줄만 셈. */
+ const lines=text.split(/\n|(?=\s*[-*]\s+)/).map(x=>x.trim()).filter(Boolean);
+ const used=lines.filter(x=>/(?:약을?\s*(?:복용|드시)|약으로\s*(?:조절|수치)|약물(?:치료|복용)|약을\s*통해)/.test(x));
+ if(used.length>0){
+  const unique=[...new Set(used.map(x=>x.replace(/^[-*]\s*/,'').slice(0,22)))];
+  const src=textProof(j,/(?:약을?\s*(?:복용|드시)|약으로\s*(?:조절|수치)|약물(?:치료|복용))/);
+  return {count:unique.length,ref:src?.ref||'판단근거',text:`복약 관련 판단근거 ${unique.length}개 항목: ${unique.join(' / ').slice(0,140)}`,confidence:'medium'};
+ }
+ return null;
+}
+function fallCrossRule(row){
+ if(row.id==='gait'&&state.wheelchairChecked)return {score:4,reason:'담당자가 실제 휠체어 이용 상태를 직접 확인했습니다. 걸음걸이 및 균형 4점 기준을 적용합니다.',ref:'화면 직접 확인: 휠체어 이용',confidence:'high',description:scoreDescription('fall',row,4)};
+ const needs=state.docs.needs,plan=state.docs.plan,judgement=needsJudgement();
+ const mk=(score,reason,ref,confidence='high')=>({score,reason,ref,confidence,description:scoreDescription('fall',row,score)});
+ if(row.id==='history')return null; // 낙상경험은 욕구사정/계획서에서 강제 추정하지 않음.
+ if(row.id==='age'){
+  const a=ageVerification(state.docs.fall);
+  return a?mk(a.expected,`생년월일 ${a.birth}, 평가일 ${a.date} 기준 만 ${a.age}세`,`${a.birthEvidence} / ${a.dateEvidence}`):null;
+ }
+ if(row.id==='mental'){
+  const dementia=/(?:치매가\s*있|치매로\s*인|치매를\s*앓|치매\s*진단|알츠하이머\s*치매|치매\s*증상)/;
+  const proof=textProof(judgement,dementia);
+  if(proof&&positiveMention(proof.text,dementia))return mk(2,`욕구사정 판단근거에 치매가 기재되어 있어 2점(때때로 혼란스러움/방향감각장애)으로 비교합니다. 원본에서 실제 정신상태가 더 심하면 직접 확인해 주세요. 인용: ${proof.text}`,proof.ref);
+ }
+ if(row.id==='toilet'){
+  const re=/요실금|소변\s*실금|대변\s*실금|배변\s*실금|변비|빈뇨/;
+  const proof=textProof(judgement,re);
+  if(proof&&positiveMention(proof.text,re))return mk(3,`욕구사정 판단근거에 배뇨·배변 관련 상태가 있어 3점(조절능력 있지만 도움 필요)으로 비교합니다. 인용: ${proof.text}`,proof.ref);
+ }
+ if(row.id==='activity'){
+  const chosen=needsActivityScore();if(chosen)return mk(chosen.score,chosen.reason,chosen.ref,chosen.confidence);
+  const full=textProof(judgement,/일어나\s*앉|옮겨\s*앉|전적으로\s*도움/);
+  if(full&&/전적으로\s*도움|완전\s*도움/.test(full.text))return mk(4,`욕구사정 판단근거에 완전도움이 기재되어 있습니다. ${full.text}`,full.ref,'medium');
+  if(full&&/부분\s*도움|일어나\s*앉기\s*도움|옮겨\s*앉기\s*도움/.test(full.text))return mk(3,`욕구사정 판단근거에 일어나 앉기 또는 옮겨 앉기 부분도움이 기재되어 있습니다. ${full.text}`,full.ref,'medium');
+ }
+ if(row.id==='gait'){
+  const wheelchair=textProof(judgement,/휠\s*체어/);
+  if(wheelchair&&positiveMention(wheelchair.text,/휠\s*체어/))return mk(4,`휠체어 이용이 기재되어 4점(불규칙/불안정, 서 있을 때와 걸을 때 균형을 거의 유지 못함)으로 비교합니다. 보행능력과 무관하게 휠체어 선택을 우선 적용하는 사용자 지정 규칙입니다. 인용: ${wheelchair.text}`,wheelchair.ref);
+  const support=plan?plan.rows.flatMap(r=>r.cells.filter(c=>/이동\s*시\s*적절한\s*보조기구\s*사용\s*도움/.test(c.text)).map(c=>({text:c.text,ref:cellRef(r,c)}))):[];
+  if(support.length){
+   const p=support[0];
+   return mk(2,`급여제공계획서에서 “이동 시 적절한 보조기구 사용 도움” 문구를 확인했습니다. 실제 제공 급여로 선택된 경우 2점(보행장애/보조도구나 도움으로 걷기)입니다. 원본에 단순 급여 목록만 있을 수 있어 선택 여부를 확인해 주세요.`,p.ref,'medium');
+  }
+ }
+ if(row.id==='meds'){
+  const med=medCountFromJudgement(judgement);
+  if(med){const score=med.count>=3?4:med.count===2?3:med.count===1?2:0;
+   return mk(score,`욕구사정 판단근거에서 복용 약물 ${med.count}개 항목을 확인했습니다. ${med.text} (약물 종류 수와 서술 건수가 다른 경우 실제 약물 수를 확인해 주세요.)`,med.ref,med.confidence);
+  }
+ }
+ return null;
+}
+
 function getSelection(kind,row){const v=state.chosen[kind]?.[row.id];if(v!=null)return v;const doc=state.docs[kind];const source=kind==='cog'?cistScoreCandidates(doc,row):rowScoreCandidates(doc,kind,row);return source?{score:source.score,confirmed:false,source:true}:null;}
 function actualRowState(kind,row){
  const current=getSelection(kind,row);
- const ageCheck=(kind==='fall'&&row.id==='age')?ageVerification(state.docs.fall):null;
  const origin=kind==='cog'?cistScoreCandidates(state.docs[kind],row):rowScoreCandidates(state.docs[kind],kind,row);
- if(!origin)return 'blue'; // 자동 추출 근거가 없으면 초록(검증 완료) 처리하지 않음.
- if(ageCheck){if(current?.confirmed&&current.score!==origin.score)return 'red';return origin.score===ageCheck.expected?'green':'red';}
+ const inferred=kind==='fall'?fallCrossRule(row):null;
+ // 교차검증 추론이 있는 항목은 원본 평가 점수와 독립 근거를 대조한다.
+ if(inferred){
+  if(!origin)return 'blue';
+  if(inferred.confidence!=='high')return 'blue';
+  if(current?.confirmed&&current.score!==origin.score)return 'red';
+  return inferred.score===origin.score?'green':'red';
+ }
+ if(!origin)return 'blue';
  if(!current?.confirmed)return 'blue';
  return origin.score===current.score?'green':'red';
 }
@@ -239,13 +362,19 @@ function assessmentReasons(kind){
   else if(!chosen?.confirmed)reason=`원본 점수 셀에는 ${origin.score}점으로 표시됩니다. 기준 선택지는 “${standard}”입니다. 원본의 체크 표시와 일치하는지 확인한 뒤 해당 칸을 클릭해 주세요.`;
   else if(origin.score!==chosen.score)reason=`원본 점수 셀 ${origin.score}점(“${standard}”)과 화면 선택 ${chosen.score}점(“${scoreDescription(kind,row,chosen.score)}”)이 다릅니다. 원본 체크 여부를 다시 확인하고 올바른 칸을 선택해 주세요.`;
   else reason=`원본 점수 셀 ${origin.score}점과 담당자가 선택한 ${chosen.score}점이 일치합니다. 기준 선택지: “${standard}”.`;
-  const ageCheck=(kind==='fall'&&row.id==='age')?ageVerification(doc):null;
-  if(ageCheck){
-   const detail=`생년월일 ${ageCheck.birth}, 평가일 ${ageCheck.date} 기준 만 ${ageCheck.age}세이므로 연령 항목 기준은 ${ageCheck.expected}점(“${scoreDescription('fall',row,ageCheck.expected)}”)입니다.`;
-   reason=origin?`${detail} 원본 점수 셀은 ${origin.score}점입니다.${origin.score===ageCheck.expected?' 연령·점수가 일치합니다.':' 연령에 맞는 점수와 다릅니다. 원본 기록을 수정해야 합니다.'}${chosen?.confirmed&&chosen.score!==origin.score?' 화면 선택값도 원본과 달라 재확인이 필요합니다.':''}`:`${detail} 원본 연령 점수 셀은 식별되지 않았으므로 선택한 점수를 확인해 주세요.`;
-  }
+  const inferred=kind==='fall'?fallCrossRule(row):null;
   const ref=origin?origin.evidence:rowSourceLabel(doc,row);
-  const detailRef=ageCheck?`${ref} / 생년월일: ${ageCheck.birthEvidence} / 평가일: ${ageCheck.dateEvidence}`:ref;
+  let detailRef=ref;
+  if(inferred){
+   const expectedText=`${inferred.score}점 · ${inferred.description}`;
+   if(!origin){reason=`[교차검증 권장: ${expectedText}] ${inferred.reason} 다만 원본 낙상평가 점수 셀을 특정하지 못해 판정을 보류합니다.`;}
+   else if(inferred.confidence!=='high'){reason=`[교차검증 참고: ${expectedText}] ${inferred.reason} 원본은 ${origin.score}점이며, 선택 여부/복약 개수를 담당자가 확인해야 합니다.`;}
+   else if(origin.score!==inferred.score){reason=`[교차검증 불일치] 원본 낙상평가 ${origin.score}점(“${standard}”) ↔ 다른 서류 기준 ${expectedText}. ${inferred.reason} 낙상평가 원본의 선택칸을 확인해 수정해 주세요.`;}
+   else{reason=`[교차검증 일치] 원본 낙상평가 ${origin.score}점과 다른 서류 기준 ${expectedText}이 일치합니다. ${inferred.reason}`;}
+   if(chosen?.confirmed&&origin&&chosen.score!==origin.score)reason+=' 담당자가 선택한 화면 점수도 원본과 다릅니다.';
+   detailRef=`낙상 원본: ${ref} / 비교 서류: ${inferred.ref}`;
+  }else if(kind==='fall'&&row.id==='history')reason+=' 낙상경험 항목은 다른 서류 내용으로 자동 변경하지 않습니다.';
+  else if(kind==='fall'&&state.docs.needs)reason+=' 욕구사정 판단근거에서 이 항목에 대응하는 확정 근거가 없어 자동 점수 비교를 보류했습니다.';
   res.push({status,key:row.id,title:row.name,original,current,reason,ref:detailRef});
  }
  const orig=scoreCand(doc,kind),confirmed=rows.every(r=>getSelection(kind,r)?.confirmed),any=rows.every(r=>getSelection(kind,r)!=null);
@@ -261,7 +390,7 @@ function assessmentReasons(kind){
 }
 function detailEvidenceTable(kind,arr){
  const counts={red:0,blue:0,green:0};arr.forEach(x=>counts[x.status]++);
- return `<div class="reason-panel" id="reason-${kind}"><div class="reason-title"><b>검증 사유 및 수정 안내</b><span>불일치 ${counts.red} · 확인 필요 ${counts.blue} · 확인 완료 ${counts.green}</span></div><div class="proof-info">※ 원본 점수는 엑셀에서 추출한 셀값이며, 선택지 설명은 프로그램 평가표 기준입니다. 체크 표시를 직접 확인한 결과는 아닙니다. 연령처럼 생년월일로 계산 가능한 항목만 자동 교차 검증합니다.</div><div style="overflow-x:auto"><table class="reason-table evidence-table"><thead><tr><th style="width:120px">판정</th><th style="width:110px">평가 항목</th><th style="min-width:155px">원본 점수 · 기준 선택지</th><th style="min-width:145px">현재 화면 선택</th><th style="min-width:290px">불일치 사유 · 확인할 내용</th><th style="min-width:175px">원본 엑셀 근거</th></tr></thead><tbody>${arr.map(r=>`<tr class="reason-${r.status}"><td>${labelStatus(r.status)}</td><td><button type="button" class="reason-link" data-focus="${esc(kind)}:${esc(r.key)}">${esc(r.title)}</button></td><td class="evidence-value">${esc(r.original||'—')}</td><td>${esc(r.current||'—')}</td><td>${esc(r.reason)}</td><td><span class="source-coordinate">${esc(r.ref||'—')}</span></td></tr>`).join('')}</tbody></table></div><div class="reason-note-wrap"><label for="note-${kind}">추가 검토 사유 / 수정 사항 메모 (직접 입력)</label><textarea id="note-${kind}" data-note="${kind}" placeholder="예: 원본 평가표에서 3점(80세 이상) 체크 확인. 현재 선택과 일치함.">${esc(state.notes[kind]||'')}</textarea></div></div>`;
+ return `<div class="reason-panel" id="reason-${kind}"><div class="reason-title"><b>검증 사유 및 수정 안내</b><span>불일치 ${counts.red} · 확인 필요 ${counts.blue} · 확인 완료 ${counts.green}</span></div><div class="proof-info">※ 원본 점수는 엑셀에서 추출한 후보값입니다. 낙상 항목은 욕구사정 판단근거·체크 표시·급여제공계획서와 비교합니다. 확인 불가능하거나 단순 언급만 있는 사항은 파란색으로 남기며 실제 선택 여부를 직접 확인해야 합니다.</div><div style="overflow-x:auto"><table class="reason-table evidence-table"><thead><tr><th style="width:120px">판정</th><th style="width:110px">평가 항목</th><th style="min-width:155px">원본 점수 · 기준 선택지</th><th style="min-width:145px">현재 화면 선택</th><th style="min-width:290px">불일치 사유 · 확인할 내용</th><th style="min-width:175px">원본 엑셀 근거</th></tr></thead><tbody>${arr.map(r=>`<tr class="reason-${r.status}"><td>${labelStatus(r.status)}</td><td><button type="button" class="reason-link" data-focus="${esc(kind)}:${esc(r.key)}">${esc(r.title)}</button></td><td class="evidence-value">${esc(r.original||'—')}</td><td>${esc(r.current||'—')}</td><td>${esc(r.reason)}</td><td><span class="source-coordinate">${esc(r.ref||'—')}</span></td></tr>`).join('')}</tbody></table></div><div class="reason-note-wrap"><label for="note-${kind}">추가 검토 사유 / 수정 사항 메모 (직접 입력)</label><textarea id="note-${kind}" data-note="${kind}" placeholder="예: 원본 평가표에서 3점(80세 이상) 체크 확인. 현재 선택과 일치함.">${esc(state.notes[kind]||'')}</textarea></div></div>`;
 }
 function labelStatus(s){return `<span class="reason-tag">${tagText(s)}</span>`;}
 function renderReasons(kind){return detailEvidenceTable(kind,assessmentReasons(kind));}
@@ -269,7 +398,7 @@ function renderReasons(kind){return detailEvidenceTable(kind,assessmentReasons(k
 function header(kind,title){const doc=state.docs[kind];const dt=showDate(doc);return `<div class="panel-top"><div><h2>${title}</h2><p class="check-muted">${doc?`원본 파일: ${esc(doc.fileName)}`:'1단계에서 해당 파일을 올리면 원본 점수 후보를 확인할 수 있습니다.'}</p></div><div class="button-row"><button class="ghost-btn" data-step="0">파일 변경</button><span class="check-muted">원본을 보면서 항목별로 선택해 확인해 주세요.</span></div></div><div class="summary-meta"><div><b>수급자명</b><strong>${esc(doc?.person||'미확인')}</strong></div><div><b>작성·평가일</b><strong>${esc(dt||'미추출')}</strong></div><div><b>원본 합계점수</b><strong>${scoreCand(doc,kind)?.value!=null?scoreCand(doc,kind).value+'점':'확인 필요'}</strong></div><div><b>검증 기준</b><strong>${kind==='fall'?'Huhn 낙상위험도':kind==='sore'?'Braden 욕창위험도':'CIST / 30점'}</strong></div></div>`;}
 function fallRisk(n){if(n==null)return '항목별 선택값 확인 필요';return n<=4?'낙상위험 낮음':n<=10?'낙상위험 높음':'낙상위험 아주 높음';}
 function soreRisk(n){if(n==null)return '항목별 선택값 확인 필요';return n>=19?'위험없음':n>=15?'약간의 위험 있음':n>=13?'중간 정도의 위험 있음':n>=10?'위험이 높음':'위험이 매우 높음';}
-function tableFall(){const doc=state.docs.fall,vals=FALL.map(r=>getSelection('fall',r));const done=vals.every(v=>v!=null),score=done?vals.reduce((a,v)=>a+v.score,0):null;const col=n=>`<th>${n}점</th>`;return `<section class="check-panel" id="panel-fall">${header('fall','낙상위험도 평가')}<p class="check-muted">표의 항목을 클릭하면 선택값으로 기록됩니다. 원본 엑셀을 확인하고 직접 선택한 항목은 초록색으로 표시됩니다.</p><div class="assessment-scroll"><table class="assessment-table"><thead><tr><th>구분</th>${[4,3,2,1,0].map(col).join('')}<th class="score-col">점수</th></tr></thead><tbody>${FALL.map((r,i)=>{const v=vals[i],status=actualRowState('fall',r);return `<tr id="row-fall-${r.id}"><th class="row-label">${r.name}</th>${r.values.map((t,j)=>{const n=4-j;const selected=v?.score===n;return `<td ${t!=null?`role="button" tabindex="0" data-choose="fall:${r.id}:${n}"`:''} class="opt ${t==null?'unavailable':''} ${selected?'selected c-'+status:''}" title="${t!=null?'눌러 선택값 확인':''}">${t==null?'×':esc(t)}</td>`;}).join('')}<td class="score-val state-${status}">${v?v.score+'점':'확인'}</td></tr>`;}).join('')}<tr id="row-fall-total" class="total-row"><th>합계점수</th><td colspan="5">4점 이하: 낙상위험 낮음 / 5~10점: 낙상위험 높음 / 11점 이상: 낙상위험 아주 높음</td><td style="text-align:center"><span class="total-number">${score==null?'—':score+'점'}</span><br><span class="result-risk">${fallRisk(score)}</span></td></tr></tbody></table></div>${renderReasons('fall')}</section>`;}
+function tableFall(){const doc=state.docs.fall,vals=FALL.map(r=>getSelection('fall',r));const done=vals.every(v=>v!=null),score=done?vals.reduce((a,v)=>a+v.score,0):null;const col=n=>`<th>${n}점</th>`;return `<section class="check-panel" id="panel-fall">${header('fall','낙상위험도 평가')}<p class="check-muted">원본 낙상 점수와 욕구사정 판단근거·급여제공계획서를 비교합니다. 휠체어는 4점, 보조기구 사용 도움은 2점으로 비교하며 휠체어가 우선입니다. 초록은 근거와 원본이 일치할 때, 빨강은 불일치, 파랑은 추가 확인 필요를 뜻합니다.</p><label class="wheelchair-check"><input type="checkbox" id="wheelchairConfirm" ${state.wheelchairChecked?'checked':''}> <span><b>실제 휠체어 이용 확인</b><small>체크하면 ‘걸음걸이 및 균형’ 4점과 원본 점수를 비교합니다. 단순 언급만 있거나 체크 여부를 읽지 못한 경우에 사용하세요.</small></span></label><div class="assessment-scroll"><table class="assessment-table"><thead><tr><th>구분</th>${[4,3,2,1,0].map(col).join('')}<th class="score-col">점수</th></tr></thead><tbody>${FALL.map((r,i)=>{const v=vals[i],status=actualRowState('fall',r);return `<tr id="row-fall-${r.id}"><th class="row-label">${r.name}</th>${r.values.map((t,j)=>{const n=4-j;const selected=v?.score===n;return `<td ${t!=null?`role="button" tabindex="0" data-choose="fall:${r.id}:${n}"`:''} class="opt ${t==null?'unavailable':''} ${selected?'selected c-'+status:''}" title="${t!=null?'눌러 선택값 확인':''}">${t==null?'×':esc(t)}</td>`;}).join('')}<td class="score-val state-${status}">${v?v.score+'점':'확인'}</td></tr>`;}).join('')}<tr id="row-fall-total" class="total-row"><th>합계점수</th><td colspan="5">4점 이하: 낙상위험 낮음 / 5~10점: 낙상위험 높음 / 11점 이상: 낙상위험 아주 높음</td><td style="text-align:center"><span class="total-number">${score==null?'—':score+'점'}</span><br><span class="result-risk">${fallRisk(score)}</span></td></tr></tbody></table></div>${renderReasons('fall')}</section>`;}
 function tableSore(){const vals=SORE.map(r=>getSelection('sore',r)),done=vals.every(v=>v!=null),score=done?vals.reduce((a,v)=>a+v.score,0):null;return `<section class="check-panel" id="panel-sore">${header('sore','욕창위험도 평가')}<p class="check-muted">Braden 평가 원본의 점수 배치(1~4점)를 유지했습니다. 각 선택칸을 클릭해 원본과 일치하는지 확인해 주세요.</p><div class="assessment-scroll"><table class="assessment-table"><thead><tr><th>구분</th>${[1,2,3,4].map(n=>`<th>${n}점</th>`).join('')}<th class="score-col">점수</th></tr></thead><tbody>${SORE.map((r,i)=>{const v=vals[i],status=actualRowState('sore',r);return `<tr id="row-sore-${r.id}"><th class="row-label">${r.name}</th>${r.values.map((o,j)=>{const n=j+1,selected=v?.score===n;return `<td ${o?`role="button" tabindex="0" data-choose="sore:${r.id}:${n}"`:''} class="opt ${!o?'unavailable':''} ${selected?'selected c-'+status:''}" style="text-align:left">${o?`<em>${n}. ${esc(o[0])}</em><small>${esc(o[1])}</small>`:'×'}</td>`;}).join('')}<td class="score-val state-${status}">${v?v.score+'점':'확인'}</td></tr>`;}).join('')}<tr id="row-sore-total" class="total-row"><th>합계점수</th><td colspan="4">19~23점: 위험없음 / 15~18점: 약간의 위험 있음 / 13~14점: 중간 정도의 위험 있음 / 10~12점: 위험이 높음 / 9점 이하: 위험이 매우 높음</td><td style="text-align:center"><span class="total-number">${score==null?'—':score+'점'}</span><br><span class="result-risk">${soreRisk(score)}</span></td></tr></tbody></table></div>${renderReasons('sore')}</section>`;}
 function setDetailScore(id,score){const def=COG_DETAILS.find(d=>d.id===id);if(!def||def.max===0||score<0||score>def.max)return;state.cogDetail[id]=score;const group=COG_DETAILS.filter(d=>d.domain===def.domain&&d.max>0);if(group.every(d=>state.cogDetail[d.id]!=null)){const total=group.reduce((sum,d)=>sum+state.cogDetail[d.id],0);state.chosen.cog[def.domain]={score:total,confirmed:true,detail:true};}else{delete state.chosen.cog[def.domain];}render();}
 function tableCog(){const vals=COG.map(r=>getSelection('cog',r)),done=vals.every(v=>v!=null),score=done?vals.reduce((a,v)=>a+v.score,0):null;
@@ -292,8 +421,8 @@ function render(){ $('checkSteps').innerHTML=STEPS.map((name,i)=>{const key=({1:
 function goStep(n){if(!Number.isInteger(n)||n<0||n>=STEPS.length)return;state.step=n;render();const pane=$('checkSteps');if(pane)pane.querySelector('.active')?.scrollIntoView({inline:'nearest',block:'nearest'});$('stepBody')?.scrollIntoView({behavior:'smooth',block:'start'});}
 function setScore(kind,id,score){const list=kind==='fall'?FALL:kind==='sore'?SORE:COG;const row=list.find(x=>x.id===id);if(!row)return;const max=kind==='cog'?row.max:kind==='fall'?4:4;if(score<0||score>max)return;if(kind==='fall'&&row.values[4-score]==null)return;if(kind==='sore'&&!row.values[score-1])return;state.chosen[kind][id]={score,confirmed:true};render();}
 function downloadCsv(){const arr=[...crossMeta(),...allReasons()];const rows=[['판정','서류','평가항목','원본 점수·해당 선택지','화면 선택','검증사유','원본 셀'],...arr.map(r=>[tagText(r.status),r.doc,r.title,r.original||'',r.current||'',r.reason,r.ref]),['', '', '검토메모', '', '', '', ''],...Object.entries(state.notes).filter(([k,v])=>v.trim()).map(([k,v])=>['메모',TYPE.find(x=>x[0]===k)?.[1]||k,'담당자 기록','','',v,''])];const csv='\uFEFF'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='한마음_평가서류_검증사유.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1200);}
-document.addEventListener('click',e=>{const el=e.target.closest('[data-step], [data-choose], [data-focus], #resetAll, #prevStep, #nextStep, #downloadCSV');if(!el)return;if(el.dataset.step!=null){goStep(+el.dataset.step);return;}if(el.dataset.choose){const [k,id,s]=el.dataset.choose.split(':');setScore(k,id,+s);return;}if(el.dataset.focus){const [k,id]=el.dataset.focus.split(':');if(id==='file'){goStep(0);return;}const tr=$(`row-${k}-${id}`);if(tr){tr.scrollIntoView({behavior:'smooth',block:'center'});tr.style.outline='3px solid #2674ed';setTimeout(()=>tr.style.outline='',1600);}return;}if(el.id==='resetAll'){if(!confirm('업로드 파일과 선택값, 메모를 모두 초기화할까요?'))return;state.docs={};state.errors={};state.chosen={fall:{},sore:{},cog:{}};state.cogDetail={};state.notes={fall:'',sore:'',cog:'',needs:'',plan:''};render();return;}if(el.id==='prevStep')goStep(state.step-1);else if(el.id==='nextStep')goStep(state.step+1);else if(el.id==='downloadCSV')downloadCsv();});
-document.addEventListener('change',async e=>{if(e.target.dataset.upload){const kind=e.target.dataset.upload,f=e.target.files[0];if(!f)return;const st=e.target.nextElementSibling;if(st)st.textContent='파일 분석 중…';try{await importFile(kind,f);state.errors[kind]=null;}catch(error){delete state.docs[kind];state.errors[kind]=error.message;}render();return;}if(e.target.dataset.cogItem){const id=e.target.dataset.cogItem;if(e.target.value===''){delete state.cogDetail[id];const domain=COG_DETAILS.find(d=>d.id===id)?.domain;if(domain)delete state.chosen.cog[domain];render();return;}setDetailScore(id,Number(e.target.value));return;}if(e.target.dataset.cog){const id=e.target.dataset.cog;if(e.target.value===''){delete state.chosen.cog[id];render();return;}setScore('cog',id,Number(e.target.value));}});
+document.addEventListener('click',e=>{const el=e.target.closest('[data-step], [data-choose], [data-focus], #resetAll, #prevStep, #nextStep, #downloadCSV');if(!el)return;if(el.dataset.step!=null){goStep(+el.dataset.step);return;}if(el.dataset.choose){const [k,id,s]=el.dataset.choose.split(':');setScore(k,id,+s);return;}if(el.dataset.focus){const [k,id]=el.dataset.focus.split(':');if(id==='file'){goStep(0);return;}const tr=$(`row-${k}-${id}`);if(tr){tr.scrollIntoView({behavior:'smooth',block:'center'});tr.style.outline='3px solid #2674ed';setTimeout(()=>tr.style.outline='',1600);}return;}if(el.id==='resetAll'){if(!confirm('업로드 파일과 선택값, 메모를 모두 초기화할까요?'))return;state.docs={};state.errors={};state.chosen={fall:{},sore:{},cog:{}};state.cogDetail={};state.wheelchairChecked=false;state.notes={fall:'',sore:'',cog:'',needs:'',plan:''};render();return;}if(el.id==='prevStep')goStep(state.step-1);else if(el.id==='nextStep')goStep(state.step+1);else if(el.id==='downloadCSV')downloadCsv();});
+document.addEventListener('change',async e=>{if(e.target.id==='wheelchairConfirm'){state.wheelchairChecked=e.target.checked;render();return;}if(e.target.dataset.upload){const kind=e.target.dataset.upload,f=e.target.files[0];if(!f)return;const st=e.target.nextElementSibling;if(st)st.textContent='파일 분석 중…';try{await importFile(kind,f);state.errors[kind]=null;}catch(error){delete state.docs[kind];state.errors[kind]=error.message;}render();return;}if(e.target.dataset.cogItem){const id=e.target.dataset.cogItem;if(e.target.value===''){delete state.cogDetail[id];const domain=COG_DETAILS.find(d=>d.id===id)?.domain;if(domain)delete state.chosen.cog[domain];render();return;}setDetailScore(id,Number(e.target.value));return;}if(e.target.dataset.cog){const id=e.target.dataset.cog;if(e.target.value===''){delete state.chosen.cog[id];render();return;}setScore('cog',id,Number(e.target.value));}});
 document.addEventListener('input',e=>{if(e.target.dataset.note){state.notes[e.target.dataset.note]=e.target.value;}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){const td=e.target.closest('td[data-choose]');if(td){e.preventDefault();td.click();}}});
 render();
