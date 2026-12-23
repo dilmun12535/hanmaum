@@ -211,7 +211,7 @@ const m=t.match(/^(일|주|월)\s*(\d+)(?:회)?$/);return m?{cycle:m[1],count:m[
 // 관리자 기본값은 필요내용그룹 또는 세부 급여명으로 등록될 수 있음.
 const canonicalGroup = g => ({'피부청결유지화장 등 외모관리':'피부청결유지','의사소통, 정서':'의사소통.정서','인지기능프로그램':'인지기능 프로그램','가족대상 프로그램':'가족대상프로그램','환경관리':'환경정리'})[g] || g;
 const catalogGroups=new Map(catalog.map(x=>[norm(x.name),canonicalGroup(x.group)]));
-const goalCodes=new Map(Object.entries({A10:['옷갈아입기','세면하기','양치하기','몸씻기','머리감기','몸단장','손발톱 정리','피부청결유지','머리단장'],A20:['식사하기'],A50:['이동'],A60:['화장실 이용하기'],A80:['약복용'],A90:['관절움직임(신체)'],C10:['행동변화'],D10:['의사소통.정서'],G10:['외출','병원동행'],K30:['기초건강관리','교육 상담','감염간호'],M10:['신체 인지기능 향상 프로그램','신체기능의 훈련','기본동작 훈련','일상생활동작 훈련','인지기능 프로그램','사회적응훈련','가족대상프로그램','물리치료','작업치료'],M20:['응급서비스'],M30:['송영서비스','환경정리','물품관리']}).flatMap(([code,groups])=>groups.map(g=>[norm(g),code])));
+const goalCodes=new Map(Object.entries({A10:['옷갈아입기','세면하기','양치하기','몸씻기','머리감기','몸단장','손발톱 정리','피부청결유지','머리단장'],A20:['식사하기'],A50:['이동'],A60:['화장실 이용하기'],A80:['약복용'],A90:['관절움직임(신체)'],B30:['인지기능'],C10:['행동변화'],D10:['의사소통.정서'],G10:['외출','병원동행'],K30:['기초건강관리','교육 상담','감염간호'],M10:['신체 인지기능 향상 프로그램','신체기능의 훈련','기본동작 훈련','일상생활동작 훈련','인지기능 프로그램','사회적응훈련','가족대상프로그램','물리치료','작업치료'],M20:['응급서비스'],M30:['송영서비스','환경정리','물품관리']}).flatMap(([code,groups])=>groups.map(g=>[norm(g),code])));
 function frequencyKeys(x){return [...new Set([x.name,catalogGroups.get(norm(x.name)),x.group].filter(Boolean).map(norm))];}
 function frequencyRank(x){const keys=frequencyKeys(x);const i=frequencyOrder.findIndex(n=>keys.includes(norm(n)));return i<0?Number.MAX_SAFE_INTEGER:i;}
 function orderedProvided(d){return planSorted(d.provided).sort((a,b)=>frequencyRank(a)-frequencyRank(b));}
